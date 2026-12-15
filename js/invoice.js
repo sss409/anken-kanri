@@ -25,11 +25,11 @@ function updateSettings(patch) {
 
 // ---------- 中身 ----------
 
-// 開いている請求書。mode は 'month'（クライアント別）か 'project'（案件別）。snapshot があるときは控えを見ている
+// 開いている請求書。mode は 'month'（クライアント別）か 'project'（案件別）、'quote' は見積書（quote.js・0.29.0）。snapshot があるときは控えを見ている
 const inv = { mode: null, month: null, client: null, projectId: null, snapshot: null };
 
 const projectLabel = (p) => p.title || `${KIND_LABEL[p.kind]}動画編集`;
-const KIND_NAME = { month: 'クライアント別（月末まとめ）', project: '案件別（単発）' };
+const KIND_NAME = { month: 'クライアント別（月末まとめ）', project: '案件別（単発）', quote: '見積書' };
 
 // "2026-04-30" → "2026年04月30日"（テンプレートの書き方）
 const jpDate = (s) => (s ? `${s.slice(0, 4)}年${s.slice(5, 7)}月${s.slice(8, 10)}日` : '');
@@ -94,7 +94,7 @@ function invoiceData() {
 }
 
 // 見ている中身（控えならそのまま、作っている途中なら入力欄から）
-const currentData = () => inv.snapshot?.data ?? invoiceData();
+const currentData = () => (inv.mode === 'quote' ? quoteData() : inv.snapshot?.data ?? invoiceData());
 
 // 宛名の敬称：個人あては「様」、会社・団体あては「御中」（クライアントごとに覚える。0.8.1 までの控えは「様」）
 const honorificOf = (d) => d.honorific ?? '様';
@@ -186,6 +186,7 @@ function nameValues(d) {
 }
 
 function invoiceFileName(d) {
+  if (inv.mode === 'quote') return quoteFileName(d);
   if (inv.snapshot) return inv.snapshot.fileName;
   return applyNameRule(nameRules()[inv.mode === 'project' ? 'project' : 'month'], nameValues(d));
 }
@@ -307,6 +308,7 @@ async function saveMonthRecord(month, client, patch) {
 
 // 保存したら控えを残し、「請求書 発行済」にする。クライアント別はその月のそのクライアント、案件別はその案件
 function markIssued(d) {
+  if (inv.mode === 'quote') { quoteSaved(); return; }
   const today = todayStr();
   const snapshot = {
     mode: inv.mode, month: inv.month, client: inv.client, projectId: inv.projectId,
@@ -407,13 +409,15 @@ function openView(title) {
   $('invoice-kind').dataset.mode = inv.mode;
   $('iv-issue-hint').textContent = inv.mode === 'project' ? 'この案件は' : 'この月のこのクライアントは';
   document.body.classList.toggle('invoice-viewing', viewing);
+  document.body.classList.toggle('quote-mode', inv.mode === 'quote');
   document.body.classList.add('invoice-open');
   $('invoice-view').scrollTop = 0;
   renderInvoicePaper();
 }
 
 function closeInvoice() {
-  document.body.classList.remove('invoice-open', 'invoice-viewing');
+  if (inv.mode === 'quote') closeQuote();
+  document.body.classList.remove('invoice-open', 'invoice-viewing', 'quote-mode');
   inv.mode = null;
   inv.snapshot = null;
 }
@@ -423,9 +427,10 @@ function renderInvoicePaper() {
   const rows = [...d.items];
   while (rows.length < INVOICE_ROWS) rows.push(null);
   const lines = (s) => esc(s).replace(/\n/g, '<br>');
+  const L = paperLabels();
   $('invoice-paper').innerHTML = `
-    <h1 class="ip-title">請求書</h1>
-    <div class="ip-issue">発効日: ${jpDate(d.issue)}</div>
+    <h1 class="ip-title">${L.title}</h1>
+    <div class="ip-issue">${L.issue}: ${jpDate(d.issue)}</div>
     <div class="ip-parties">
       <div class="ip-to">${esc(d.to)}<span>${honorificOf(d)}</span></div>
       <div class="ip-from">
@@ -434,7 +439,8 @@ function renderInvoicePaper() {
         ${d.tel ? `<div>TEL：${esc(d.tel)}</div>` : ''}
       </div>
     </div>
-    <div class="ip-amount"><span>今回御請求額</span><b>${yen(d.total)}</b></div>
+    ${d.subject ? `<div class="ip-subject">件名：${esc(d.subject)}</div>` : ''}
+    <div class="ip-amount"><span>${L.amount}</span><b>${yen(d.total)}</b></div>
     <table class="ip-table">
       <thead><tr><th>No.</th><th>品名・作業内容</th><th>数量</th><th>単価</th><th>金額</th></tr></thead>
       <tbody>${rows.map((r) => (r
@@ -442,10 +448,17 @@ function renderInvoicePaper() {
         : '<tr><td></td><td></td><td></td><td></td><td></td></tr>')).join('')}</tbody>
       <tfoot><tr><td colspan="4">合計金額</td><td class="n">${yen(d.total)}</td></tr></tfoot>
     </table>
-    <div class="ip-block"><h3>お振込先</h3><p>${d.bank.map(esc).join('<br>')}</p></div>
-    <div class="ip-due">お支払期限: ${jpDate(d.due)}</div>
+    ${L.bank ? `<div class="ip-block"><h3>お振込先</h3><p>${d.bank.map(esc).join('<br>')}</p></div>` : ''}
+    <div class="ip-due">${L.due}: ${jpDate(d.due)}</div>
     <div class="ip-block"><h3>備考</h3><p>${lines(d.note)}</p></div>`;
   layoutInvoicePages();
+}
+
+// 用紙の見出し（見積書は振込先を出さない）
+function paperLabels() {
+  return inv.mode === 'quote'
+    ? { title: '見積書', issue: '見積日', amount: '御見積金額', due: '有効期限', bank: false }
+    : { title: '請求書', issue: '発効日', amount: '今回御請求額', due: 'お支払期限', bank: true };
 }
 
 // 画面の請求書も PDF と同じ A4 のページに分けて並べる（0.28.1）。#invoice-paper は分ける前の元（見せない）
@@ -485,6 +498,7 @@ function issuedListHtml() {
 }
 
 function checkInvoice(d) {
+  if (inv.mode === 'quote') return checkQuote(d);
   if (!d.items.length) { alert('この月・このクライアントの案件がありません'); return false; }
   if (!d.to) { alert('宛名を入れてください'); $('iv-to').focus(); return false; }
   return true;
@@ -667,21 +681,25 @@ function invoiceCsv(d) {
     for (const [col, v] of Object.entries(cells)) r[col] = v;
     return r;
   };
+  const L = paperLabels();
   const out = [
-    row(), row({ 1: '請求書' }), row(), row({ 4: '発効日:', 5: jpDate(d.issue) }),
+    row(), row({ 1: L.title }), row(), row({ 4: `${L.issue}:`, 5: jpDate(d.issue) }),
     row({ 4: d.myName }),
     row({ 1: `${d.to} ${honorificOf(d)}`, 4: d.address.join(' ') }),
     row({ 4: d.tel ? `TEL：${d.tel}` : '' }),
-    row({ 1: '今回御請求額' }), row({ 1: yen(d.total) }), row(), row(),
+    row({ 1: L.amount }), row({ 1: yen(d.total) }), row(d.subject ? { 1: `件名：${d.subject}` } : {}), row(),
     row({ 1: 'No.', 2: '品名・作業内容', 3: '数量', 4: '単価', 5: '金額' }),
   ];
   const items = [...d.items];
   while (items.length < INVOICE_ROWS) items.push(null);
   for (const it of items) out.push(it ? row({ 1: it.no, 2: it.name, 3: it.qty, 4: it.price, 5: it.amount }) : row());
-  out.push(row({ 1: '合計金額', 5: d.total }), row(), row({ 1: 'お振込先' }));
-  // テンプレートの振込先は 2 行（36・37 行目）
-  for (const b of [...d.bank, '', ''].slice(0, 2)) out.push(row({ 1: b }));
-  out.push(row({ 1: 'お支払期限:', 2: jpDate(d.due) }), row(), row({ 1: '備考', 2: d.note.replace(/\n/g, ' ') }));
+  out.push(row({ 1: '合計金額', 5: d.total }), row());
+  if (L.bank) {
+    out.push(row({ 1: 'お振込先' }));
+    // テンプレートの振込先は 2 行（36・37 行目）
+    for (const b of [...d.bank, '', ''].slice(0, 2)) out.push(row({ 1: b }));
+  }
+  out.push(row({ 1: `${L.due}:`, 2: jpDate(d.due) }), row(), row({ 1: '備考', 2: d.note.replace(/\n/g, ' ') }));
   return out.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
 

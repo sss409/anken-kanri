@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.28.1';
+const APP_VERSION = '0.29.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -9,6 +9,7 @@ const state = {
   projects: [],
   invoices: new Map(), // "YYYY-MM|クライアント" → { invoicedAt, paidAt }
   deleted: new Map(),  // 削除した案件 id → { id, deletedAt }
+  quotes: new Map(),   // 見積書 id → { id, client, items, status, … }（quote.js・0.29.0）
   worklogs: new Map(), // 作業枠の記録 id → { id, date, kind, projectId, isBreak, memo, startAt, endAt, … }（work.js）
   settings: null,      // 請求書の設定 { myName, bank, note, addressees: { クライアント: 宛名 }, updatedAt }
   tab: 'list',
@@ -87,7 +88,7 @@ async function restoreProject(id) {
 function localData() {
   return {
     projects: state.projects, invoices: [...state.invoices.values()], deleted: [...state.deleted.values()],
-    worklogs: [...state.worklogs.values()],
+    worklogs: [...state.worklogs.values()], quotes: [...state.quotes.values()],
     settings: state.settings,
   };
 }
@@ -99,6 +100,7 @@ async function applyData(data) {
   state.invoices = new Map(data.invoices.map((r) => [r.key, r]));
   state.deleted = new Map(data.deleted.map((d) => [d.id, d]));
   state.worklogs = new Map((data.worklogs ?? []).map((r) => [r.id, r]));
+  state.quotes = new Map((data.quotes ?? []).map((r) => [r.id, r]));
   if (data.settings !== undefined) saveSettingsLocal(data.settings);
   if (state.editingId && !byId(state.editingId)) { resetForm(); closeSheet(); }
   renderAll();
@@ -298,6 +300,7 @@ function renderAll() {
   if (state.tab === 'calendar') renderCalendar();
   if (state.tab === 'billing') { renderBilling(); renderRulesLink(); }
   if (state.tab === 'done') renderDoneList();
+  if (state.tab === 'quotes') renderQuotes();
   if (state.tab === 'prices') renderPricesTab();
   if (state.tab === 'director') renderDirector();
   if (state.tab === 'work') renderWork();
@@ -641,6 +644,49 @@ function openSheet() {
 
 function closeSheet() {
   document.body.classList.remove('sheet-open');
+  form.fromQuoteId = null;
+  form.quoteQueue = [];
+}
+
+// 見積書から案件を作る（0.29.0）：種類の付いた最初の行を案件の種類・単価・本数に、種類の無い行は追加料金に入れる
+// 種類の付いた行がほかにもあれば、「続けて追加」で次の行の中身が入る（form.quoteQueue）
+function openProjectFromQuote(q) {
+  resetForm();
+  closeSheet();
+  form.fromQuoteId = q.id;
+  $('f-client').value = q.client;
+  const kinded = q.items.filter((it) => it.kind);
+  form.quoteQueue = kinded.slice(1);
+  form.quoteSubject = q.subject ?? '';
+  applyQuoteRow(kinded[0]);
+  form.extras = q.items.filter((it) => !it.kind && (it.name || it.price != null))
+    .map((it) => ({ name: it.name ?? '', price: it.price, qty: Math.max(1, Math.round(Number(it.qty) || 1)) }));
+  renderExtras();
+  openSheet();
+  const rest = form.quoteQueue.map((it) => it.name || KIND_LABEL[it.kind]).join('・');
+  showToast(`見積書を「受注」にしました。中身を確かめて「追加」を押してください${rest ? `（${rest}は「続けて追加」で次に入ります）` : ''}`, null);
+}
+
+// 見積書の 1 行を、案件の種類・単価・本数に入れる（行が無ければクライアントの設定だけ）
+function applyQuoteRow(row) {
+  $('f-title').value = form.quoteSubject ?? '';
+  if (row) setKind(row.kind);
+  onClientChosen(); // 担当編集者・単価・委託単価はクライアントの設定から
+  if (!row) return;
+  setUnit(row.kind === 'long' && row.unit === 'minute' ? 'minute' : 'video');
+  if (row.price != null) { $('f-price').value = row.price; form.priceTouched = true; $('f-price-src').textContent = '見積書の単価'; }
+  if (row.unit === 'minute') { $('f-minutes').value = row.qty ?? ''; $('f-count').value = 1; }
+  else $('f-count').value = Math.max(1, Math.round(Number(row.qty) || 1));
+  form.feeTouched = false;
+  autoFillFee();
+  updateAmount();
+}
+
+// 見積書から作った案件を、見積書の projectIds に入れる
+function linkQuoteProject(quoteId, projectId) {
+  const q = state.quotes.get(quoteId);
+  if (!q || q.projectIds?.includes(projectId)) return;
+  putQuote({ ...q, projectIds: [...(q.projectIds ?? []), projectId] });
 }
 
 function readForm() {
@@ -703,8 +749,11 @@ async function onSubmit(e, { more = false } = {}) {
     closeSheet();
     showToast(`「${value.title || value.client}」を更新しました`, null);
   } else {
-    await upsert({ id: newId(), ...value, status: 'active', completedAt: null, createdAt: nowIso() });
+    const id = newId();
+    await upsert({ id, ...value, status: 'active', completedAt: null, createdAt: nowIso() });
+    if (form.fromQuoteId) linkQuoteProject(form.fromQuoteId, id);
     resetForm({ keepClient: true });
+    if (more && form.fromQuoteId && form.quoteQueue?.length) applyQuoteRow(form.quoteQueue.shift());
     showToast(`「${value.title || value.client}」を追加しました`, null);
     if (more) { $('project-form').scrollTop = 0; $('f-title').focus(); }
     else closeSheet();
@@ -2211,6 +2260,7 @@ async function init() {
   bindGlobal();
   bindForm();
   bindInvoice();
+  bindQuotes();
   bindPrices();
   bindPeriod();
   bindExtraItems();
@@ -2222,6 +2272,7 @@ async function init() {
   state.invoices = new Map((await loadInvoices()).map((r) => [r.key, r]));
   state.deleted = new Map((await loadDeleted()).map((d) => [d.id, d]));
   state.worklogs = new Map((await loadWorklogs()).map((r) => [r.id, r]));
+  state.quotes = new Map((await loadQuotes()).map((r) => [r.id, r]));
   applyPrivate(prefGet('private', '0') === '1'); // 描く前に見張りを始める（名前・金額が一瞬も出ないように）
   const tab = prefGet('tab', 'list');
   setTab(['list', 'work', 'clients', 'calendar', 'billing', 'done', 'prices', 'director'].includes(tab) ? tab : 'list');

@@ -29,14 +29,16 @@ function mergeData(a, b) {
   const invoices = newerWins([...a.invoices, ...b.invoices], (r) => r.key, (r) => r.updatedAt);
   // 作業枠の記録（0.21.0）。古い版が書いたファイルには無いので空として扱う
   const worklogs = newerWins([...(a.worklogs ?? []), ...(b.worklogs ?? [])], (r) => r.id, (r) => r.updatedAt);
+  // 見積書（0.29.0）
+  const quotes = newerWins([...(a.quotes ?? []), ...(b.quotes ?? [])], (r) => r.id, (r) => r.updatedAt);
   // 請求書の設定（自分の名前・振込先など）は丸ごと 1 つ。新しく変えた方を残す
   const settings = (b.settings?.updatedAt ?? '') > (a.settings?.updatedAt ?? '') ? b.settings : (a.settings ?? b.settings ?? null);
-  return { projects: [...projects.values()], invoices: [...invoices.values()], deleted: [...deleted.values()], worklogs: [...worklogs.values()], settings };
+  return { projects: [...projects.values()], invoices: [...invoices.values()], deleted: [...deleted.values()], worklogs: [...worklogs.values()], quotes: [...quotes.values()], settings };
 }
 
 // 中身が同じか（並び順は問わない）
 function sameData(a, b) {
-  const norm = (d) => JSON.stringify(['projects', 'invoices', 'deleted', 'worklogs'].map((k) =>
+  const norm = (d) => JSON.stringify(['projects', 'invoices', 'deleted', 'worklogs', 'quotes'].map((k) =>
     [...(d[k] ?? [])].map((r) => JSON.stringify(r)).sort()).concat(JSON.stringify(d.settings ?? null)));
   return norm(a) === norm(b);
 }
@@ -210,7 +212,7 @@ const updateFile = (id, data) => drive(`https://www.googleapis.com/upload/drive/
   method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
 });
 
-const EMPTY = { projects: [], invoices: [], deleted: [], worklogs: [], settings: null };
+const EMPTY = { projects: [], invoices: [], deleted: [], worklogs: [], quotes: [], settings: null };
 
 async function syncNow() {
   if (Sync.running) { Sync.again = true; return; }

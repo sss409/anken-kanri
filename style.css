@@ -1121,3 +1121,31 @@ html.private .private-banner {
 @media print {
   .iv-pages .pdf-page { zoom: 1; box-shadow: none; margin: 0; break-after: page; }
 }
+
+/* ---------- 見積（0.29.0） ---------- */
+.qt-form { display: none; }
+body.quote-mode .qt-form { display: flex; }
+body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: none; }
+.invoice-kind[data-mode="quote"] { background: var(--warn-soft); color: var(--warn); }
+.qt-items { display: flex; flex-direction: column; gap: 6px; }
+.qt-item { display: grid; grid-template-columns: minmax(0, 1fr) 72px 32px; gap: 6px; align-items: center; padding-bottom: 8px; border-bottom: 1px dashed var(--border); }
+.qt-item [data-qk="name"] { grid-column: 1 / -1; }
+.qt-item:last-child { border-bottom: none; padding-bottom: 0; }
+.qt-item input { width: 100%; box-sizing: border-box; }
+.qt-qty::after { content: attr(data-unit); }
+.qt-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.quote-status-seg { grid-template-columns: repeat(4, 1fr); }
+.quote-status-seg button.active { background: var(--accent-soft); color: var(--accent); }
+.qt-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.qt-actions #qt-delete { margin-left: auto; }
+.qt-linked { margin: 0; font-size: 12px; color: var(--muted); }
+.ip-subject { font-size: 14px; margin-bottom: 10px; }
+.quote-filter { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.quote-filter .chip-btn.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+.quote-status { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+.quote-status[data-status="sent"] { background: var(--accent-soft); color: var(--accent); }
+.quote-status[data-status="won"] { background: var(--short-soft); color: var(--short); }
+.quote-status[data-status="lost"] { text-decoration: line-through; }
+@media (max-width: 860px) {
+  .quote-item { grid-template-columns: auto auto minmax(0, 1fr) auto; }
+}
