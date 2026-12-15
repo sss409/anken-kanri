@@ -223,7 +223,7 @@ async function syncNow() {
     const remote = Sync.fileId
       ? { ...EMPTY, ...(await (await drive(`https://www.googleapis.com/drive/v3/files/${Sync.fileId}?alt=media`)).json()) }
       : EMPTY;
-    const local = Sync.hooks.getLocal();
+    const local = await Sync.hooks.getLocal(); // 別の窓が書いた物も DB から合わせてから（0.29.1）
     let merged = mergeData(local, remote);
     // Claude 連携：受け箱の変更を当て、写しを書く（失敗しても普段の同期は続ける）
     if (linkOn()) {

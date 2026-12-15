@@ -9,6 +9,12 @@ const STORES = ['projects', 'invoices', 'deleted', 'worklogs', 'quotes'];
 
 let dbPromise = null;
 
+// 同じ端末で別の窓（ホーム画面のアプリとブラウザなど）でも開いている時に、書いたことと版を知らせ合う（0.29.1）
+const peerChannel = 'BroadcastChannel' in self ? new BroadcastChannel('anken-kanri') : null;
+function notifyPeers(msg = { type: 'changed' }) {
+  try { peerChannel?.postMessage(msg); } catch { /* 知らせられなくても保存はできている */ }
+}
+
 function openDb() {
   if (!dbPromise) {
     dbPromise = new Promise((resolve, reject) => {
@@ -23,11 +29,20 @@ function openDb() {
       };
       req.onsuccess = () => {
         const db = req.result;
+        sessionStorage.removeItem('dbVersionReload');
         // 別のタブで新しい版が開かれたら、更新を止めないようにこちらは閉じて読み直す
         db.onversionchange = () => { db.close(); location.reload(); };
         resolve(db);
       };
-      req.onerror = () => reject(req.error);
+      req.onerror = () => {
+        // 古い版の画面が、新しい版で作り直した DB を開こうとした時は、1 回だけ読み直して新しい版を取る
+        if (req.error?.name === 'VersionError' && !sessionStorage.getItem('dbVersionReload')) {
+          sessionStorage.setItem('dbVersionReload', '1');
+          location.reload();
+          return;
+        }
+        reject(req.error);
+      };
       req.onblocked = () => alert('別のタブで「案件管理」が開いたままです。ほかのタブを閉じると続きが表示されます。');
     });
   }
@@ -39,7 +54,10 @@ async function run(stores, mode, fn) {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(stores, mode);
     const result = fn(tx);
-    tx.oncomplete = () => resolve(result && 'result' in result ? result.result : undefined);
+    tx.oncomplete = () => {
+      if (mode === 'readwrite') notifyPeers();
+      resolve(result && 'result' in result ? result.result : undefined);
+    };
     tx.onerror = () => reject(tx.error);
   });
 }
