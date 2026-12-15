@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.25.0';
+const APP_VERSION = '0.26.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -20,6 +20,7 @@ const state = {
   calMonth: monthOf(todayStr()),
   dirMonth: monthOf(todayStr()),
   billMonth: monthOf(todayStr()),
+  doneMonth: monthOf(todayStr()), // 完了済みタブで見る月（'all'＝すべての月をまとめて）
   showDoneOnCal: false,
 };
 
@@ -1070,18 +1071,26 @@ function renderClients() {
 
 // ---------- 完了済み ----------
 
+// 完了した月。完了日のないデータ（読み込んだ古いデータなど）は納期の月に
+const doneMonthOf = (p) => monthOf(p.completedAt ?? p.dueDate);
+
 function renderDoneList() {
+  const all = state.doneMonth === 'all';
+  $('done-label').textContent = all ? 'すべての月' : monthLabel(state.doneMonth);
+  $('done-all').classList.toggle('active', all);
   const done = state.projects
-    .filter((p) => p.status === 'done')
+    .filter((p) => p.status === 'done' && (all || doneMonthOf(p) === state.doneMonth))
     .sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? '') || compareClients(a.client, b.client));
   if (!done.length) {
-    $('done-list').innerHTML = '<p class="empty">完了した案件はまだありません。進行中の一覧で「完了」を押すとここに移ります。</p>';
+    $('done-list').innerHTML = all
+      ? '<p class="empty">完了した案件はまだありません。進行中の一覧で「完了」を押すとここに移ります。</p>'
+      : `<p class="empty">${monthLabel(state.doneMonth)}に完了した案件はありません。</p>`;
     return;
   }
   // 完了した月 → クライアント の順にまとめる
   const months = new Map();
   for (const p of done) {
-    const m = monthOf(p.completedAt ?? p.dueDate); // 完了日のないデータ（読み込んだ古いデータなど）は納期の月に
+    const m = doneMonthOf(p);
     if (!months.has(m)) months.set(m, new Map());
     const clients = months.get(m);
     if (!clients.has(p.client)) clients.set(p.client, []);
@@ -2044,6 +2053,13 @@ function bindGlobal() {
     renderDirector();
   }));
   $('dir-today').addEventListener('click', () => { state.dirMonth = monthOf(todayStr()); renderDirector(); });
+  document.querySelectorAll('[data-done-shift]').forEach((b) => b.addEventListener('click', () => {
+    const base = state.doneMonth === 'all' ? monthOf(todayStr()) : state.doneMonth;
+    state.doneMonth = shiftMonth(base, Number(b.dataset.doneShift));
+    renderDoneList();
+  }));
+  $('done-today').addEventListener('click', () => { state.doneMonth = monthOf(todayStr()); renderDoneList(); });
+  $('done-all').addEventListener('click', () => { state.doneMonth = 'all'; renderDoneList(); });
   $('btn-copy-director').addEventListener('click', copyDirector);
   $('btn-copy-billing').addEventListener('click', copyBilling);
   $('toast-undo').addEventListener('click', async () => {
