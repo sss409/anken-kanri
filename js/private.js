@@ -70,9 +70,18 @@ function privateRestore() {
   privateState.masked = [];
 }
 
+// クライアント名の候補（入力欄の下に出る一覧）は、オンの間は外す（0.27.1）
+function privateToggleSuggestions(on) {
+  for (const input of document.querySelectorAll('input[list="client-options"], input[data-private-list]')) {
+    if (on && input.getAttribute('list')) { input.dataset.privateList = input.getAttribute('list'); input.removeAttribute('list'); }
+    else if (!on && input.dataset.privateList) { input.setAttribute('list', input.dataset.privateList); delete input.dataset.privateList; }
+  }
+}
+
 function applyPrivate(on) {
   privateState.on = on;
   document.documentElement.classList.toggle('private', on);
+  privateToggleSuggestions(on);
   if (on) {
     if (!privateState.observer) {
       privateState.observer = new MutationObserver((list) => {
