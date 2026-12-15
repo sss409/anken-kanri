@@ -593,9 +593,9 @@ body.invoice-viewing .iv-form { display: none; }
   .issued-item .invoice-kind { display: none; }
   .iv-bar h2 { flex-basis: 100%; order: 3; font-size: 14px; }
   .iv-actions { margin-left: auto; }
-  .invoice-paper { padding: 24px 16px; font-size: 11px; }
-  .ip-title { font-size: 22px; }
-  .ip-table th, .ip-table td { padding: 3px 4px; height: 22px; }
+  .invoice-paper:not(.pdf-render) { padding: 24px 16px; font-size: 11px; }
+  .invoice-paper:not(.pdf-render) .ip-title { font-size: 22px; }
+  .invoice-paper:not(.pdf-render) .ip-table th, .invoice-paper:not(.pdf-render) .ip-table td { padding: 3px 4px; height: 22px; }
 }
 
 /* 印刷（PDFに保存）では用紙だけを出す */
@@ -1098,7 +1098,7 @@ button.tiny:disabled { opacity: .3; cursor: default; }
 #private-seg button.active { background: var(--accent-soft); color: var(--accent); }
 html.private img.client-icon { opacity: 0; }
 html.private .client-icon.noimg { color: transparent; }
-html.private #invoice-paper { filter: blur(9px); }
+html.private #invoice-paper, html.private #invoice-pages { filter: blur(9px); }
 html.private #f-client, html.private #price-add-name, html.private #f-price, html.private #f-fee,
 html.private #extra-add-price, html.private input[type="number"].price-input { -webkit-text-security: disc; }
 .private-banner { display: none; }
@@ -1114,3 +1114,10 @@ html.private .private-banner {
 /* PDF の 1 ページ（A4・794×1123px）。2 枚以上の時は下にページ番号（0.28.0） */
 .invoice-paper.pdf-page { position: relative; box-sizing: border-box; overflow: hidden; padding: 36px 52px; }
 .pdf-page-no { position: absolute; left: 0; right: 0; bottom: 18px; text-align: center; font-size: 11px; color: #555; }
+
+/* 画面の請求書：PDF と同じページを縦に並べ、幅に合わせて縮める（0.28.1） */
+.invoice-paper.iv-source { display: none; }
+.iv-pages .pdf-page { zoom: var(--iv-zoom, 1); margin: 0 auto 16px; box-shadow: 0 4px 24px rgba(0, 0, 0, .15); }
+@media print {
+  .iv-pages .pdf-page { zoom: 1; box-shadow: none; margin: 0; break-after: page; }
+}

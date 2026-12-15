@@ -445,6 +445,25 @@ function renderInvoicePaper() {
     <div class="ip-block"><h3>お振込先</h3><p>${d.bank.map(esc).join('<br>')}</p></div>
     <div class="ip-due">お支払期限: ${jpDate(d.due)}</div>
     <div class="ip-block"><h3>備考</h3><p>${lines(d.note)}</p></div>`;
+  layoutInvoicePages();
+}
+
+// 画面の請求書も PDF と同じ A4 のページに分けて並べる（0.28.1）。#invoice-paper は分ける前の元（見せない）
+function layoutInvoicePages() {
+  const holder = document.createElement('div');
+  holder.className = 'pdf-holder';
+  document.body.appendChild(holder);
+  const pages = splitInvoicePages($('invoice-paper'), holder);
+  holder.remove();
+  pages.forEach((p) => { p.style.height = `${PDF_PAGE_H}px`; });
+  $('invoice-pages').replaceChildren(...pages);
+  fitInvoicePages();
+}
+
+// 画面の幅に合わせてページを縮めて見せる（中身の並びは PDF と同じまま）
+function fitInvoicePages() {
+  const box = $('invoice-pages');
+  if (box?.clientWidth) box.style.setProperty('--iv-zoom', Math.min(1, box.clientWidth / PDF_PAGE_W));
 }
 
 // 請求タブの下に出す「発行した請求書」の一覧
@@ -715,4 +734,6 @@ function bindInvoice() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && document.body.classList.contains('invoice-open')) closeInvoice();
   });
+  // 画面の幅が変わった時（回転・窓の大きさ）にページの縮め方を合わせ直す
+  new ResizeObserver(fitInvoicePages).observe($('invoice-pages'));
 }
