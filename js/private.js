@@ -32,7 +32,7 @@ function privateMaskText(s) {
 
 // 伏せない所：入力欄・請求書の用紙（ぼかす）・PDF を描く裏の写し
 function privateSkip(el) {
-  return !el || el.closest('script,style,textarea,#invoice-paper,.pdf-holder') != null;
+  return !el || el.closest('script,style,textarea,#invoice-paper,#invoice-pages,.pdf-holder') != null;
 }
 
 function privateMaskNode(node) {
