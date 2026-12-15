@@ -1099,7 +1099,7 @@ button.tiny:disabled { opacity: .3; cursor: default; }
 html.private img.client-icon { opacity: 0; }
 html.private .client-icon.noimg { color: transparent; }
 html.private #invoice-paper { filter: blur(9px); }
-html.private #f-client, html.private #f-price, html.private #f-fee,
+html.private #f-client, html.private #price-add-name, html.private #f-price, html.private #f-fee,
 html.private #extra-add-price, html.private input[type="number"].price-input { -webkit-text-security: disc; }
 .private-banner { display: none; }
 html.private .private-banner {
