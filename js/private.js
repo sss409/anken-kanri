@@ -1,0 +1,105 @@
+// プライベート表示（0.27.0）
+// 画面共有の時に、クライアントの名前と金額を見せない。データは変えず、画面の文字だけを伏せる。
+// オフに戻すと、伏せた文字は元に戻る（伏せた後にアプリが書き換えた所は、アプリの新しい文字のまま）。
+// 請求書の用紙（#invoice-paper）は文字を変えずにぼかすだけ（PDF は用紙の写しから作るため）。
+
+const PRIVATE_MASK_NAME = '●●●';
+const PRIVATE_MASK_MONEY = '¥•••';
+const PRIVATE_MONEY_RE = /¥-?[\d,]+/g;
+
+const privateState = {
+  on: false,
+  observer: null,
+  masked: [],    // [{ node, attr, original, shown }]（attr が null なら文字のノード）
+  names: [],     // 伏せるクライアント名（長い順）
+};
+
+const isPrivate = () => privateState.on;
+
+// 伏せるクライアント名：案件・宛名・単価にある名前をすべて
+function privateClientNames() {
+  const set = new Set(state.projects.map((p) => p.client));
+  for (const k of Object.keys(state.settings?.addressees ?? {})) set.add(k);
+  for (const k of Object.keys(state.settings?.clientPrices ?? {})) set.add(k);
+  return [...set].filter((n) => n && n.trim()).sort((a, b) => b.length - a.length);
+}
+
+function privateMaskText(s) {
+  let out = s.replace(PRIVATE_MONEY_RE, PRIVATE_MASK_MONEY);
+  for (const n of privateState.names) if (out.includes(n)) out = out.split(n).join(PRIVATE_MASK_NAME);
+  return out;
+}
+
+// 伏せない所：入力欄・請求書の用紙（ぼかす）・PDF を描く裏の写し
+function privateSkip(el) {
+  return !el || el.closest('script,style,textarea,#invoice-paper,.pdf-holder') != null;
+}
+
+function privateMaskNode(node) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    if (privateSkip(node.parentElement)) return;
+    const s = node.nodeValue;
+    const m = privateMaskText(s);
+    if (m !== s) { privateState.masked.push({ node, attr: null, original: s, shown: m }); node.nodeValue = m; }
+    return;
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE || privateSkip(node)) return;
+  for (const attr of ['title', 'aria-label', 'placeholder', 'label']) {
+    const s = node.getAttribute(attr);
+    if (!s) continue;
+    const m = privateMaskText(s);
+    if (m !== s) { privateState.masked.push({ node, attr, original: s, shown: m }); node.setAttribute(attr, m); }
+  }
+  for (const child of node.childNodes) privateMaskNode(child);
+}
+
+function privateScan(root) {
+  privateState.observer?.disconnect();
+  privateState.names = privateClientNames();
+  privateMaskNode(root);
+  // 消えたノードの記録は捨てる
+  privateState.masked = privateState.masked.filter((r) => r.node.isConnected);
+  privateState.observer?.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['title', 'aria-label', 'placeholder', 'label'] });
+}
+
+function privateRestore() {
+  for (const r of privateState.masked) {
+    if (r.attr) { if (r.node.getAttribute(r.attr) === r.shown) r.node.setAttribute(r.attr, r.original); }
+    else if (r.node.nodeValue === r.shown) r.node.nodeValue = r.original;
+  }
+  privateState.masked = [];
+}
+
+function applyPrivate(on) {
+  privateState.on = on;
+  document.documentElement.classList.toggle('private', on);
+  if (on) {
+    if (!privateState.observer) {
+      privateState.observer = new MutationObserver((list) => {
+        if (!privateState.on) return;
+        const roots = new Set();
+        for (const m of list) roots.add(m.type === 'childList' ? m.target : m.target.nodeType === Node.TEXT_NODE ? m.target.parentNode : m.target);
+        for (const r of roots) if (r) privateScan(r);
+      });
+    }
+    privateScan(document.body);
+  } else {
+    privateState.observer?.disconnect();
+    privateRestore();
+  }
+  const btn = $('btn-private');
+  if (btn) {
+    btn.classList.toggle('on', on);
+    btn.title = on ? 'プライベート表示をやめる（名前・金額を出す）' : 'プライベート表示（画面共有の時に名前・金額を隠す）';
+    btn.setAttribute('aria-label', btn.title);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  for (const b of document.querySelectorAll('#private-seg [data-private]')) b.classList.toggle('active', (b.dataset.private === 'on') === on);
+}
+
+// 端末ごとに覚える（同期しない。画面共有するのはその端末だけなので）
+function setPrivate(on) {
+  prefSet('private', on ? '1' : '0');
+  applyPrivate(on);
+  showToast(on ? 'プライベート表示：クライアント名と金額を隠しました' : 'プライベート表示をやめました', null);
+}
