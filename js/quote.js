@@ -144,7 +144,8 @@ function closeQuote() {
   flushQuote();
   if (q && quoteIsEmpty(q)) {
     state.quotes.delete(q.id);
-    run('quotes', 'readwrite', (tx) => tx.objectStore('quotes').delete(q.id));
+    // 一度でも書いた物は、別の窓・端末で生き返らないよう消した印を付けて残す（0.29.1）
+    if (q.updatedAt) saveQuote({ ...q, deletedAt: nowIso(), updatedAt: nowIso() });
   }
   quoteUi.id = null;
   if (state.tab === 'quotes') renderQuotes();

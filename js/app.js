@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.29.0';
+const APP_VERSION = '0.29.1';
 
 const $ = (id) => document.getElementById(id);
 
@@ -96,6 +96,11 @@ function localData() {
 // 同期用：統合したデータで置き換える
 async function applyData(data) {
   await replaceAll(data);
+  setData(data);
+}
+
+// 画面の中身（state）だけを入れ替えて描き直す
+function setData(data) {
   state.projects = data.projects;
   state.invoices = new Map(data.invoices.map((r) => [r.key, r]));
   state.deleted = new Map(data.deleted.map((d) => [d.id, d]));
@@ -106,6 +111,72 @@ async function applyData(data) {
   renderAll();
   if (settingsOpen()) renderTrash();
   refreshQueuedIcons();
+}
+
+// ---------- 別の窓との合わせ（0.29.1） ----------
+// 同じ端末でホーム画面のアプリとブラウザを両方開くと、DB は 1 つでも画面の中身は窓ごとに持つ。
+// 片方で書いた物がもう片方に出ず、古い中身のまま同期すると相手の書いた物を DB から消してしまうので、
+// 書いたら知らせ合い、同期の前にも DB を読み直して合わせる。
+
+// DB に入っている物一式
+async function dbData() {
+  return {
+    projects: await loadAll(), invoices: await loadInvoices(), deleted: await loadDeleted(),
+    worklogs: await loadWorklogs(), quotes: await loadQuotes(), settings: loadSettingsLocal(),
+  };
+}
+
+// 画面の中身と DB（別の窓が書いた物）を新しい方で合わせる。DB には書かない（書きかけの物は書く側が書く）
+async function freshLocal() {
+  const mem = localData();
+  const fresh = mergeData(mem, await dbData());
+  if (!sameData(fresh, mem)) setData(fresh);
+  return fresh;
+}
+
+const Peer = { timer: null, newer: '' };
+
+function cmpVersion(a, b) {
+  const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+  return 0;
+}
+
+// 新しい版があると知ったら、上に「読み直す」を出す（書きかけを消さないよう、勝手には読み直さない）
+function noticeNewer(version) {
+  if (!version || cmpVersion(version, APP_VERSION) <= 0 || cmpVersion(version, Peer.newer || '0') <= 0) return;
+  Peer.newer = version;
+  $('update-msg').textContent = `新しい版 v${version} があります（今は v${APP_VERSION}）`;
+  $('update-bar').hidden = false;
+}
+
+function bindPeers() {
+  $('update-reload').addEventListener('click', () => location.reload());
+  $('update-later').addEventListener('click', () => { $('update-bar').hidden = true; });
+  if (peerChannel) {
+    peerChannel.onmessage = (e) => {
+      const m = e.data ?? {};
+      if (m.type === 'changed') {
+        clearTimeout(Peer.timer);
+        Peer.timer = setTimeout(() => freshLocal().catch(() => {}), 300);
+      } else if (m.type === 'hello') {
+        noticeNewer(m.version);
+        // 相手の方が古ければ、こちらの版を教え返す（相手に「読み直す」が出る）
+        if (cmpVersion(m.version, APP_VERSION) < 0) notifyPeers({ type: 'hello', version: APP_VERSION });
+      }
+    };
+    notifyPeers({ type: 'hello', version: APP_VERSION });
+  }
+  // 開いたままの窓でも、前に出てきた時に公開されている版を見る（10 分に 1 回まで）
+  let lastCheck = Date.now();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    freshLocal().catch(() => {});
+    if (location.protocol === 'file:' || Date.now() - lastCheck < 10 * 60_000) return;
+    lastCheck = Date.now();
+    fetch('js/app.js', { cache: 'no-cache' }).then((r) => (r.ok ? r.text() : ''))
+      .then((t) => noticeNewer(/APP_VERSION = '([\d.]+)'/.exec(t)?.[1])).catch(() => {});
+  });
 }
 
 // Claude が YouTube・X のリンクを変えたクライアントのアイコンを取り直す（取り込んだ後に 1 回）
@@ -2275,10 +2346,11 @@ async function init() {
   state.quotes = new Map((await loadQuotes()).map((r) => [r.id, r]));
   applyPrivate(prefGet('private', '0') === '1'); // 描く前に見張りを始める（名前・金額が一瞬も出ないように）
   const tab = prefGet('tab', 'list');
-  setTab(['list', 'work', 'clients', 'calendar', 'billing', 'done', 'prices', 'director'].includes(tab) ? tab : 'list');
+  setTab(['list', 'work', 'clients', 'calendar', 'billing', 'quotes', 'done', 'prices', 'director'].includes(tab) ? tab : 'list');
   loadLinkState();
   Link.onChange = () => { if (settingsOpen()) renderLink(); };
-  initSync({ getLocal: localData, applyMerged: applyData, onStatus: renderSyncStatus });
+  bindPeers();
+  initSync({ getLocal: freshLocal, applyMerged: applyData, onStatus: renderSyncStatus });
   // ホーム画面に追加したとき、電波がなくても開けるようにする（https か localhost のときだけ）
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
