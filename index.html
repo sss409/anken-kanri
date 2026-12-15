@@ -31,6 +31,7 @@
       <button data-tab="clients"><span class="label-long">クライアント別</span><span class="label-short">顧客別</span></button>
       <button data-tab="calendar">カレンダー</button>
       <button data-tab="billing">請求</button>
+      <button data-tab="quotes">見積</button>
       <button data-tab="done"><span class="label-long">完了済み</span><span class="label-short">完了</span></button>
       <button data-tab="prices"><span class="label-long">単価設定</span><span class="label-short">単価</span></button>
       <button data-tab="director"><span class="label-long">ディレクター</span><span class="label-short">委託</span></button>
@@ -170,6 +171,16 @@
       </div>
       <div id="billing"></div>
 
+    </section>
+
+    <!-- 見積（0.29.0）：見積書を作って一覧で見る。受注したら案件の登録画面を開く -->
+    <section class="view" id="view-quotes">
+      <div class="view-head">
+        <h2>見積</h2>
+        <button class="primary" id="btn-new-quote">＋ 新しい見積書</button>
+      </div>
+      <div class="quote-filter" id="quote-filter"></div>
+      <div id="quote-list"></div>
     </section>
 
     <!-- ディレクター（担当状況・編集者ごとの委託費と純利益・委託先の編集者） -->
@@ -474,6 +485,53 @@
         <p class="iv-hint">宛名と様／御中（クライアントごと）・自分の名前・住所・電話番号・お振込先は次からも自動で入ります（同期もされます）。備考はこの請求書にだけ残ります。<br>
           「PDFで保存」を押すと PDF ファイルがこの端末に保存されます（PC では保存する場所を選べます）。ファイル名は請求タブの「請求書のファイル名の決まり」で変えられます。保存すると、<span id="iv-issue-hint"></span>「請求書 発行済」になります。</p>
       </form>
+      <!-- 見積書（見積タブから開く。用紙・ページ分け・PDF は請求書と同じ仕組み） -->
+      <form class="card iv-form qt-form no-print" id="qt-form" autocomplete="off">
+        <label>クライアント
+          <input id="qt-client" list="client-options" placeholder="例：〇〇チャンネル">
+        </label>
+        <div class="field">
+          <label for="qt-to">宛名 <small>（個人あては「様」、会社・団体あては「御中」）</small></label>
+          <div class="iv-to-row">
+            <input id="qt-to">
+            <div class="segmented honorific-seg" id="qt-honorific">
+              <button type="button" data-honorific="様">様</button>
+              <button type="button" data-honorific="御中">御中</button>
+            </div>
+          </div>
+        </div>
+        <label>件名
+          <input id="qt-subject" placeholder="例：ショート動画編集のお見積り">
+        </label>
+        <div class="row2">
+          <label>見積日
+            <input id="qt-issue" type="date">
+          </label>
+          <label>有効期限
+            <input id="qt-valid" type="date">
+          </label>
+        </div>
+        <fieldset class="iv-group">
+          <legend>明細</legend>
+          <div class="qt-items" id="qt-items"></div>
+          <div class="chip-row qt-presets" id="qt-presets"></div>
+        </fieldset>
+        <label>備考
+          <textarea id="qt-note" rows="2"></textarea>
+        </label>
+        <div class="field">
+          <label>状態</label>
+          <div class="segmented quote-status-seg" id="qt-status"></div>
+        </div>
+        <div class="qt-actions">
+          <button type="button" class="primary" id="qt-win">受注して案件を作る</button>
+          <button type="button" class="ghost danger-text" id="qt-delete">この見積書を消す</button>
+        </div>
+        <p class="qt-linked" id="qt-linked" hidden></p>
+        <p class="iv-hint">入れた内容はその場で保存されます（同期もされます）。自分の名前・住所・電話番号は請求書と同じ物が入ります。<br>
+          「＋ ショート」などのボタンは、単価設定タブのそのクライアントの単価で行を足します。品名・数量・単価はあとから直せます。<br>
+          「PDFで保存」を押すと、下書きの見積書は「送った」になります。</p>
+      </form>
       <!-- 発行した請求書（控え）を見ているときだけ、入力欄の代わりに出す -->
       <div class="card iv-viewinfo no-print" id="iv-viewinfo">
         <h3>発行した請求書</h3>
@@ -689,6 +747,7 @@
   <script src="js/sync.js"></script>
   <script src="js/claude-link.js"></script>
   <script src="js/invoice.js"></script>
+  <script src="js/quote.js"></script>
   <script src="js/work.js"></script>
   <script src="js/private.js"></script>
   <script src="js/app.js"></script>

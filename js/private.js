@@ -21,6 +21,7 @@ function privateClientNames() {
   const set = new Set(state.projects.map((p) => p.client));
   for (const k of Object.keys(state.settings?.addressees ?? {})) set.add(k);
   for (const k of Object.keys(state.settings?.clientPrices ?? {})) set.add(k);
+  for (const q of state.quotes?.values() ?? []) { set.add(q.client); set.add(q.to); }
   return [...set].filter((n) => n && n.trim()).sort((a, b) => b.length - a.length);
 }
 
