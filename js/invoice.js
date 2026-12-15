@@ -444,7 +444,7 @@ function renderInvoicePaper() {
     <table class="ip-table">
       <thead><tr><th>No.</th><th>品名・作業内容</th><th>数量</th><th>単価</th><th>金額</th></tr></thead>
       <tbody>${rows.map((r) => (r
-        ? `<tr><td class="c">${r.no}</td><td>${esc(r.name)}</td><td class="n">${r.qty}</td><td class="n">${yen(r.price)}</td><td class="n">${yen(r.amount)}</td></tr>`
+        ? `<tr><td class="c">${r.no}</td><td>${esc(r.name)}</td><td class="n">${r.qty}${r.unit ? `<small>${esc(r.unit)}</small>` : ''}</td><td class="n">${yen(r.price)}</td><td class="n">${yen(r.amount)}</td></tr>`
         : '<tr><td></td><td></td><td></td><td></td><td></td></tr>')).join('')}</tbody>
       <tfoot><tr><td colspan="4">合計金額</td><td class="n">${yen(d.total)}</td></tr></tfoot>
     </table>
