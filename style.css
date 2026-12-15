@@ -1152,3 +1152,12 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 
 /* 新しい版の知らせ（0.29.1）。下の toast と重ならないよう上に出す */
 .toast.update-bar { top: calc(12px + env(safe-area-inset-top)); bottom: auto; z-index: 70; }
+
+/* 見積のよく使う項目（0.30.0） */
+.qt-item-edit { margin-top: 10px; }
+.qt-item-edit summary { cursor: pointer; color: var(--muted, #6b7280); font-size: 13px; }
+.qt-item-list { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 6px; }
+.qt-def { display: grid; grid-template-columns: minmax(0, 1fr) 76px auto; gap: 6px; align-items: center; padding-bottom: 6px; border-bottom: 1px dashed var(--border); }
+.qt-def > input:first-child { grid-column: 1 / -1; }
+.qt-def input, .qt-def select { min-width: 0; }
+.qt-def-add { border-bottom: 0; }

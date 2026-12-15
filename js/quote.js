@@ -66,7 +66,7 @@ function quoteData() {
   const s = state.settings ?? {};
   const items = (q?.items ?? [])
     .filter((it) => it.name || it.price != null)
-    .map((it, i) => ({ no: i + 1, name: it.name, qty: Number(it.qty) || 0, price: Number(it.price) || 0, amount: quoteAmount(it) }));
+    .map((it, i) => ({ no: i + 1, name: it.name, qty: Number(it.qty) || 0, unit: rowUnit(it), price: Number(it.price) || 0, amount: quoteAmount(it) }));
   return {
     to: q?.to ?? '',
     honorific: q?.honorific ?? '様',
@@ -134,6 +134,7 @@ function openQuote(id) {
   $('qt-note').value = q.note ?? '';
   renderQuoteItems();
   renderQuotePresets();
+  renderQuoteItemEditor();
   renderQuoteStatus();
   openView(quoteTitle(q));
 }
@@ -159,13 +160,46 @@ function renderQuoteItems() {
       <div class="qt-item" data-qi="${i}">
         <input data-qk="name" value="${esc(it.name ?? '')}" placeholder="品名・作業内容" aria-label="品名・作業内容">
         <span class="yen-input"><input data-qk="price" type="number" min="0" step="100" inputmode="numeric" value="${it.price ?? ''}" placeholder="単価" aria-label="単価"></span>
-        <span class="qty-input qt-qty" data-unit="${it.unit === 'minute' ? '分' : it.kind ? '本' : '回'}"><input data-qk="qty" type="number" min="0" step="1" inputmode="numeric" value="${it.qty ?? 1}" aria-label="数量"></span>
+        <span class="qty-input qt-qty" data-unit="${esc(rowUnit(it))}"><input data-qk="qty" type="number" min="0" step="1" inputmode="numeric" value="${it.qty ?? 1}" aria-label="数量"></span>
         <button type="button" class="ghost icon-btn extra-remove" data-qi-remove aria-label="この行を消す" title="消す">✕</button>
       </div>`).join('')
     : '<p class="iv-hint">下のボタンで行を足してください。</p>';
 }
 
-// 行を足すボタン：クライアントの単価（単価設定タブ）→ 追加料金の項目（単価タブ）→ 自由に足す
+// 数量の後ろの文字（よく使う項目は自分で決めた単位）
+const rowUnit = (it) => it.unitLabel || (it.unit === 'minute' ? '分' : it.kind ? '本' : '回');
+
+// ---------- 見積のよく使う項目（0.30.0。基本料金・演出・フルテロップ・演者人数など。設定に入れて同期する） ----------
+const QUOTE_UNITS = ['式', '本', '人', '回', '分', '時間', '点', '件'];
+const DEFAULT_QUOTE_ITEMS = [
+  { name: '基本料金', price: null, unit: '式' },
+  { name: '演出', price: null, unit: '式' },
+  { name: 'フルテロップ', price: null, unit: '本' },
+  { name: '演者人数', price: null, unit: '人' },
+];
+const quoteItems = () => state.settings?.quoteItems ?? DEFAULT_QUOTE_ITEMS;
+
+function setQuoteItems(items) {
+  updateSettings({ quoteItems: items });
+  renderQuoteItemEditor();
+  renderQuotePresets();
+}
+
+function renderQuoteItemEditor() {
+  const unitOptions = (cur) => QUOTE_UNITS.concat(QUOTE_UNITS.includes(cur) || !cur ? [] : [cur])
+    .map((u) => `<option${u === cur ? ' selected' : ''}>${esc(u)}</option>`).join('');
+  const items = quoteItems();
+  $('qt-item-list').innerHTML = items.length ? items.map((it, i) => `
+    <div class="qt-def" data-qdef="${i}">
+      <input data-qdef-key="name" value="${esc(it.name)}" aria-label="項目の名前">
+      <span class="yen-input"><input data-qdef-key="price" type="number" min="0" step="100" inputmode="numeric" value="${it.price ?? ''}" placeholder="単価" aria-label="単価"></span>
+      <select data-qdef-key="unit" aria-label="単位">${unitOptions(it.unit)}</select>
+      <button type="button" class="ghost icon-btn" data-qdef-remove aria-label="「${esc(it.name)}」を消す" title="消す（見積書に入れた行はそのまま残ります）">✕</button>
+    </div>`).join('') : '<p class="iv-hint">まだありません。下の欄から登録してください。</p>';
+  $('qt-item-add-unit').innerHTML = unitOptions($('qt-item-add-unit').value || '式');
+}
+
+// 行を足すボタン：クライアントの単価（単価設定タブ）→ よく使う項目 → 追加料金の項目（単価タブ）→ 自由に足す
 function quotePresets() {
   const q = currentQuote();
   const cp = q?.client ? clientPrice(q.client) : null;
@@ -179,13 +213,16 @@ function quotePresets() {
   if (cp?.longMin != null) {
     list.push({ label: 'ロング（1分あたり）', price: cp.longMin, perMin: true, row: { name: 'ロング動画編集（1分あたり）', kind: 'long', unit: 'minute', price: cp.longMin, qty: 10 } });
   }
+  for (const it of quoteItems()) {
+    list.push({ label: it.name, price: it.price, unitLabel: it.unit, row: { name: it.name, price: it.price ?? null, qty: 1, unitLabel: it.unit || '式' } });
+  }
   for (const it of extraItems()) list.push({ label: it.name, price: it.price, row: { name: it.name, price: it.price ?? null, qty: 1 } });
   return list;
 }
 
 function renderQuotePresets() {
   $('qt-presets').innerHTML = quotePresets().map((p, i) =>
-    `<button type="button" class="chip-btn" data-qpreset="${i}">＋ ${esc(p.label)}${p.price != null ? ` <small>${yen(p.price)}${p.perMin ? '/分' : ''}</small>` : ''}</button>`).join('')
+    `<button type="button" class="chip-btn" data-qpreset="${i}">＋ ${esc(p.label)}${p.price != null ? ` <small>${yen(p.price)}${p.perMin ? '/分' : p.unitLabel && p.unitLabel !== '式' ? `/${esc(p.unitLabel)}` : ''}</small>` : ''}</button>`).join('')
     + '<button type="button" class="chip-btn other" data-qpreset="free">＋ 自由に足す</button>';
 }
 
@@ -317,6 +354,32 @@ function bindQuotes() {
     // 足した行の、まだ入っていない所から打ち始められるように
     const line = $('qt-items').lastElementChild;
     line?.querySelector(row.name ? (row.price == null ? '[data-qk="price"]' : '[data-qk="qty"]') : '[data-qk="name"]')?.focus();
+  });
+  // よく使う項目の登録・直し・消す
+  $('qt-item-add').addEventListener('click', () => {
+    const name = $('qt-item-add-name').value.trim();
+    if (!name) { $('qt-item-add-name').focus(); return; }
+    const raw = $('qt-item-add-price').value;
+    setQuoteItems([...quoteItems(), { name, price: raw === '' ? null : Math.max(0, Number(raw) || 0), unit: $('qt-item-add-unit').value || '式' }]);
+    $('qt-item-add-name').value = '';
+    $('qt-item-add-price').value = '';
+    showToast(`見積の項目「${name}」を登録しました`, null);
+  });
+  $('qt-item-add-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('qt-item-add').click(); } });
+  $('qt-item-list').addEventListener('change', (e) => {
+    const input = e.target.closest('[data-qdef-key]');
+    if (!input) return;
+    const i = Number(input.closest('[data-qdef]').dataset.qdef);
+    const key = input.dataset.qdefKey;
+    const value = key === 'price' ? (input.value === '' ? null : Math.max(0, Number(input.value) || 0)) : input.value.trim();
+    if (key === 'name' && !value) { renderQuoteItemEditor(); return; } // 名前は空にしない
+    setQuoteItems(quoteItems().map((it, j) => (j === i ? { ...it, [key]: value } : it)));
+  });
+  $('qt-item-list').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-qdef-remove]');
+    if (!b) return;
+    const i = Number(b.closest('[data-qdef]').dataset.qdef);
+    setQuoteItems(quoteItems().filter((_, j) => j !== i));
   });
   $('qt-status').addEventListener('click', (e) => {
     const b = e.target.closest('[data-qstatus]');

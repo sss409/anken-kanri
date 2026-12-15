@@ -521,6 +521,16 @@
           <legend>明細</legend>
           <div class="qt-items" id="qt-items"></div>
           <div class="chip-row qt-presets" id="qt-presets"></div>
+          <details class="qt-item-edit">
+            <summary>よく使う項目を登録・直す（基本料金・演出・フルテロップ・演者人数など）</summary>
+            <div class="qt-item-list" id="qt-item-list"></div>
+            <div class="qt-def qt-def-add">
+              <input id="qt-item-add-name" placeholder="名前（例：BGM 選定）" aria-label="新しい項目の名前" autocomplete="off">
+              <span class="yen-input"><input id="qt-item-add-price" type="number" min="0" step="100" inputmode="numeric" placeholder="単価" aria-label="新しい項目の単価"></span>
+              <select id="qt-item-add-unit" aria-label="新しい項目の単位"></select>
+              <button type="button" id="qt-item-add">登録</button>
+            </div>
+          </details>
         </fieldset>
         <label>備考
           <textarea id="qt-note" rows="2"></textarea>
