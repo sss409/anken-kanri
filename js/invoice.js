@@ -488,26 +488,102 @@ function loadScript(src) {
   return loadedScripts.get(src);
 }
 
-// 用紙を A4 の幅（794px）で画像にして、A4 の PDF にする（日本語もそのまま出る）
+// 用紙を A4 の大きさ（794×1123px）のページに分けて画像にし、A4 の PDF にする（日本語もそのまま出る）。
+// 文字は縮めない。入りきらない明細は 2 枚目以降に続け、表の見出しは各ページに付ける。
+// 合計・振込先・期限・備考は最後のページに出す（0.28.0。前の版は全体を縮めて 1 枚に押し込んでいた）
+const PDF_PAGE_W = 794;
+const PDF_PAGE_H = 1123;
+
+function splitInvoicePages(paper, holder) {
+  const table = paper.querySelector('.ip-table');
+  const before = [];
+  const after = [];
+  let seen = false;
+  for (const el of [...paper.children]) {
+    if (el === table) seen = true;
+    else (seen ? after : before).push(el);
+  }
+  const thead = table.querySelector('thead');
+  const tfoot = table.querySelector('tfoot');
+  const rows = [...table.querySelectorAll('tbody tr')];
+  const isBlank = (tr) => ![...tr.cells].some((td) => td.textContent.trim());
+
+  const pages = [];
+  let page;
+  let tbody;
+  const fits = () => page.getBoundingClientRect().height <= PDF_PAGE_H;
+  const newPage = (first) => {
+    page = document.createElement('div');
+    page.className = 'invoice-paper pdf-render pdf-page';
+    holder.appendChild(page);
+    pages.push(page);
+    if (first) before.forEach((el) => page.appendChild(el.cloneNode(true)));
+    const t = document.createElement('table');
+    t.className = table.className;
+    t.appendChild(thead.cloneNode(true));
+    tbody = document.createElement('tbody');
+    t.appendChild(tbody);
+    page.appendChild(t);
+  };
+  newPage(true);
+  for (const tr of rows) {
+    const r = tr.cloneNode(true);
+    tbody.appendChild(r);
+    if (fits()) continue;
+    r.remove();
+    if (isBlank(tr)) break; // 空の行は次のページに送らずに切る
+    newPage(false);
+    tbody.appendChild(r);
+  }
+  // 合計の行と、その下の振込先・期限・備考。入らなければ最後の明細 1 行と一緒に次のページへ
+  const foot = tfoot.cloneNode(true);
+  tbody.parentNode.appendChild(foot);
+  if (!fits()) {
+    while (tbody.lastElementChild && isBlank(tbody.lastElementChild) && !fits()) tbody.lastElementChild.remove();
+    if (!fits()) {
+      foot.remove();
+      const last = tbody.lastElementChild;
+      newPage(false);
+      if (last && pages.length > 1 && pages[pages.length - 2].querySelectorAll('tbody tr').length > 1) tbody.appendChild(last);
+      tbody.parentNode.appendChild(foot);
+    }
+  }
+  // 振込先・期限・備考は分けずに同じページに出す
+  const tail = after.map((el) => el.cloneNode(true));
+  tail.forEach((c) => page.appendChild(c));
+  while (!fits() && tbody.lastElementChild && isBlank(tbody.lastElementChild)) tbody.lastElementChild.remove();
+  if (!fits()) {
+    tail.forEach((c) => c.remove());
+    newPage(false);
+    page.querySelector('.ip-table').remove(); // 表の続きが無いページには見出しも要らない
+    tail.forEach((c) => page.appendChild(c));
+  }
+  if (pages.length > 1) {
+    pages.forEach((p, i) => {
+      const n = document.createElement('div');
+      n.className = 'pdf-page-no';
+      n.textContent = `${i + 1} / ${pages.length}`;
+      p.appendChild(n);
+    });
+  }
+  return pages;
+}
+
 async function makeInvoicePdf() {
   await Promise.all([loadScript('js/vendor/html2canvas.min.js'), loadScript('js/vendor/jspdf.umd.min.js')]);
-  const clone = $('invoice-paper').cloneNode(true);
-  clone.removeAttribute('id');
-  clone.classList.add('pdf-render');
   // 請求書の画面の裏に置いて描く（見えない）
   const holder = document.createElement('div');
   holder.className = 'pdf-holder';
-  holder.appendChild(clone);
   document.body.appendChild(holder);
   try {
-    const canvas = await html2canvas(clone, { scale: 2, backgroundColor: '#ffffff', logging: false });
+    const pages = splitInvoicePages($('invoice-paper'), holder);
     const pdf = new window.jspdf.jsPDF({ orientation: 'p', unit: 'mm', format: 'a4' });
-    const pageW = 210;
-    const pageH = 297;
-    let w = pageW;
-    let h = (canvas.height * pageW) / canvas.width;
-    if (h > pageH) { w = (w * pageH) / h; h = pageH; } // 1 枚に収める
-    pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', (pageW - w) / 2, 0, w, h);
+    for (let i = 0; i < pages.length; i++) {
+      pages[i].style.height = `${PDF_PAGE_H}px`;
+      const canvas = await html2canvas(pages[i], { scale: 2, backgroundColor: '#ffffff', logging: false, width: PDF_PAGE_W, height: PDF_PAGE_H });
+      if (i > 0) pdf.addPage('a4', 'p');
+      pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 210, 297);
+    }
     return pdf.output('blob');
   } finally {
     holder.remove();

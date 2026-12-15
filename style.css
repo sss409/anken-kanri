@@ -1110,3 +1110,7 @@ html.private .private-banner {
 .private-btn { padding: 6px 9px; color: var(--muted); }
 .private-btn:hover { color: var(--accent); }
 .private-btn svg { width: 18px; height: 18px; display: block; }
+
+/* PDF の 1 ページ（A4・794×1123px）。2 枚以上の時は下にページ番号（0.28.0） */
+.invoice-paper.pdf-page { position: relative; box-sizing: border-box; overflow: hidden; padding: 36px 52px; }
+.pdf-page-no { position: absolute; left: 0; right: 0; bottom: 18px; text-align: center; font-size: 11px; color: #555; }
