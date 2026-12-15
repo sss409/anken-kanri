@@ -1064,3 +1064,6 @@ button.tiny:disabled { opacity: .3; cursor: default; }
   .work-day-row { grid-template-columns: auto minmax(30px, 1fr) auto; white-space: nowrap; }
   .work-day-row .muted { display: none; }
 }
+
+/* 完了済みタブ：「すべて」を選んでいる時 */
+#done-all.active { background: var(--accent-soft); color: var(--accent); }

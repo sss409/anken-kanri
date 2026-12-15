@@ -216,7 +216,15 @@
 
     <!-- 完了済み -->
     <section class="view" id="view-done">
-      <div class="view-head"><h2>完了済み</h2></div>
+      <div class="view-head">
+        <div class="month-nav">
+          <button class="ghost" data-done-shift="-1" aria-label="前の月">‹</button>
+          <h2 id="done-label"></h2>
+          <button class="ghost" data-done-shift="1" aria-label="次の月">›</button>
+          <button class="ghost small" id="done-today">今月</button>
+          <button class="ghost small" id="done-all">すべて</button>
+        </div>
+      </div>
       <div id="done-list"></div>
     </section>
   </main>
