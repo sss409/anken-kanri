@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.26.0';
+const APP_VERSION = '0.27.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -878,6 +878,33 @@ function projectRow(p, { mode }) {
     </div>`;
 }
 
+// 簡略表示（0.27.0）：カードを横に並べ、納期・クライアント・案件名・金額と進み具合のボタンだけ出す
+function projectCard(p) {
+  const badge = dueBadge(p);
+  const stageBtn = (stage, label, tip) =>
+    `<button class="stage-btn ${stage} ${p.stage === stage ? 'on' : ''}" data-stage="${stage}" data-id="${p.id}"
+      title="${p.stage === stage ? 'もう一度押すと一つ前に戻す' : tip}">${label}</button>`;
+  return `
+    <div class="project-card ${state.editingId === p.id ? 'is-editing' : ''}" style="${clientStyle(p.client)}">
+      <div class="pc-head">
+        <span class="due ${badge.cls}">${shortDate(p.dueDate)}<small>${badge.text}</small></span>
+        <b class="pc-amount">${yen(amountOf(p))}</b>
+      </div>
+      <div class="tags">
+        <span class="client-chip">${esc(p.client)}</span>
+        <span class="kind-tag ${p.kind}">${KIND_LABEL[p.kind]}</span>
+        ${stageTag(p)}
+      </div>
+      <div class="title" title="${esc(p.title)}">${esc(p.title) || '<span class="muted">（案件名なし）</span>'}</div>
+      <div class="pc-btns">
+        ${stageBtn('draft', '初稿', '初稿を出した')}
+        ${stageBtn('revision', '修正', '修正の依頼が来た')}
+        <button class="btn-done" data-done="${p.id}" title="完了済みに移す">完了</button>
+        <button class="ghost small" data-edit="${p.id}">編集</button>
+      </div>
+    </div>`;
+}
+
 function renderActiveList() {
   const allActive = state.projects.filter((p) => p.status === 'active');
   const active = allActive
@@ -892,8 +919,11 @@ function renderActiveList() {
     overdue ? `納期切れ ${overdue}` : '',
   ].filter(Boolean);
   $('active-summary').textContent = active.length ? `${active.length}件（${parts.join('・')}）` : '';
+  const compact = prefGet('listMode', 'detail') === 'compact';
+  for (const b of $('list-mode').querySelectorAll('button')) b.classList.toggle('active', (b.dataset.listMode === 'compact') === compact);
+  $('active-list').classList.toggle('compact', compact && active.length > 0);
   $('active-list').innerHTML = active.length
-    ? active.map((p) => projectRow(p, { mode: 'active' })).join('')
+    ? active.map((p) => (compact ? projectCard(p) : projectRow(p, { mode: 'active' }))).join('')
     : allActive.length ? `<p class="empty">${esc(editorLabel(state.editorFilter))}が担当している進行中の案件はありません。</p>`
     : `<p class="empty">進行中の案件はありません。${isNarrow() ? '右下の「＋」' : '上の「＋ 案件を追加」'}から追加してください。</p>`;
 }
@@ -2106,6 +2136,15 @@ function bindGlobal() {
   $('btn-sync-stop').addEventListener('click', () => {
     if (confirm('この端末の同期をやめます（データはこの端末とGoogleドライブの両方に残ります）')) stopSync();
   });
+  $('list-mode').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-list-mode]');
+    if (b) { prefSet('listMode', b.dataset.listMode); renderActiveList(); }
+  });
+  $('private-seg').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-private]');
+    if (b) setPrivate(b.dataset.private === 'on');
+  });
+  $('btn-private').addEventListener('click', () => setPrivate(!isPrivate()));
   $('theme-seg').addEventListener('click', (e) => {
     const b = e.target.closest('[data-theme-pref]');
     if (b) { prefSet('theme', b.dataset.themePref); applyTheme(); }
@@ -2183,6 +2222,7 @@ async function init() {
   state.invoices = new Map((await loadInvoices()).map((r) => [r.key, r]));
   state.deleted = new Map((await loadDeleted()).map((d) => [d.id, d]));
   state.worklogs = new Map((await loadWorklogs()).map((r) => [r.id, r]));
+  applyPrivate(prefGet('private', '0') === '1'); // 描く前に見張りを始める（名前・金額が一瞬も出ないように）
   const tab = prefGet('tab', 'list');
   setTab(['list', 'work', 'clients', 'calendar', 'billing', 'done', 'prices', 'director'].includes(tab) ? tab : 'list');
   loadLinkState();

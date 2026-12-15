@@ -22,6 +22,7 @@
   </script>
 </head>
 <body>
+  <div class="private-banner">プライベート表示中</div>
   <header class="app-header">
     <h1>案件管理 <span class="version" id="app-version"></span></h1>
     <nav class="tabs" id="tabs">
@@ -36,6 +37,9 @@
     </nav>
     <div class="header-tools">
       <button class="sync-btn" id="btn-sync" hidden></button>
+      <button class="ghost icon-btn private-btn" id="btn-private" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M4 20 20 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
       <button class="ghost icon-btn theme-btn" id="btn-theme"></button>
       <!-- 設定はメニューではなく、別の画面（設定画面）で行う -->
       <button class="ghost icon-btn settings-btn" id="btn-settings" aria-label="設定" title="設定">
@@ -68,6 +72,10 @@
         <div class="list-head">
           <h2>進行中</h2>
           <span class="muted" id="active-summary"></span>
+          <div class="segmented list-mode-seg" id="list-mode" title="一覧の見せ方">
+            <button data-list-mode="detail">詳細</button>
+            <button data-list-mode="compact">簡略</button>
+          </div>
           <button class="primary add-btn" id="btn-add-project">＋ 案件を追加</button>
         </div>
         <div id="active-list"></div>
@@ -500,6 +508,13 @@
             <button data-theme-pref="dark">ダーク</button>
           </div>
         </div>
+        <div class="set-row">
+          <div class="set-text">プライベート表示<small>画面共有の時などに、クライアントの名前と金額を「●●●」「¥•••」で隠します（データはそのまま。この端末だけ）。ヘッダーの目のボタンでも切り替えられます</small></div>
+          <div class="segmented" id="private-seg">
+            <button data-private="off">オフ</button>
+            <button data-private="on">オン</button>
+          </div>
+        </div>
       </section>
 
       <section class="card set-section">
@@ -675,6 +690,7 @@
   <script src="js/claude-link.js"></script>
   <script src="js/invoice.js"></script>
   <script src="js/work.js"></script>
+  <script src="js/private.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

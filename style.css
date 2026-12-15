@@ -1067,3 +1067,46 @@ button.tiny:disabled { opacity: .3; cursor: default; }
 
 /* 完了済みタブ：「すべて」を選んでいる時 */
 #done-all.active { background: var(--accent-soft); color: var(--accent); }
+
+/* ---------- 案件タブの簡略表示（0.27.0） ---------- */
+.list-mode-seg { align-self: center; }
+.list-mode-seg button { padding: 4px 12px; font-size: 12px; }
+.list-mode-seg button.active { background: var(--accent-soft); color: var(--accent); }
+#active-list.compact { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.project-card {
+  display: flex; flex-direction: column; gap: 6px; min-width: 0;
+  background: var(--surface); border: 1px solid var(--border); border-top: 4px solid hsl(var(--hue) 60% 55%);
+  border-radius: var(--radius); padding: 10px 12px;
+}
+.project-card.is-editing { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.pc-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.pc-head .due { flex-direction: row; align-items: baseline; gap: 6px; }
+.pc-amount { font-size: 15px; white-space: nowrap; }
+.project-card .title { margin-top: 0; }
+.pc-btns { display: flex; gap: 4px; flex-wrap: wrap; margin-top: auto; }
+.pc-btns .stage-btn, .pc-btns .btn-done { padding: 5px 8px; font-size: 12px; }
+.pc-btns .ghost.small { margin-left: auto; }
+@media (max-width: 860px) {
+  #active-list.compact { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+  .list-head { flex-wrap: wrap; }
+}
+
+/* ---------- プライベート表示（0.27.0）：画面共有の時にクライアント名・金額を見せない ---------- */
+.private-btn.on { color: var(--accent); background: var(--accent-soft); }
+#private-seg { min-width: 140px; }
+#private-seg button { padding: 7px 4px; text-align: center; font-size: 13px; }
+#private-seg button.active { background: var(--accent-soft); color: var(--accent); }
+html.private img.client-icon { opacity: 0; }
+html.private .client-icon.noimg { color: transparent; }
+html.private #invoice-paper { filter: blur(9px); }
+html.private #f-client, html.private #f-price, html.private #f-fee,
+html.private #extra-add-price, html.private input[type="number"].price-input { -webkit-text-security: disc; }
+.private-banner { display: none; }
+html.private .private-banner {
+  display: block; position: fixed; left: 10px; bottom: 10px; z-index: 50;
+  font-size: 11px; font-weight: 700; padding: 2px 10px; border-radius: 999px;
+  background: var(--accent-soft); color: var(--accent); pointer-events: none;
+}
+.private-btn { padding: 6px 9px; color: var(--muted); }
+.private-btn:hover { color: var(--accent); }
+.private-btn svg { width: 18px; height: 18px; display: block; }
