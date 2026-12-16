@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.33.2';
+const APP_VERSION = '0.33.3';
 
 const $ = (id) => document.getElementById(id);
 
@@ -352,14 +352,13 @@ const projectFileOf = (p) => (typeof p.projectFile === 'string' ? p.projectFile.
 const fileNameOf = (path) => path.replace(/^.*[\\/]/, '');
 const canOpenLocal = () => /Windows/.test(navigator.userAgent);
 
-// 一覧の案件名の下に出す、大きめの「開く」ボタン（0.33.2。前はタグの並びの小さな札で見つけにくかった）
+// 「開く」ボタン（0.33.3）。詳細表示は右の「請求書・編集」の並び、簡略表示は納期・金額の段に置き、行の高さを増やさない
 function projectFileTag(p) {
   const path = projectFileOf(p);
   if (!path) return '';
   const local = canOpenLocal();
-  const verb = !local ? 'パスをコピー' : /\.prproj$/i.test(path) ? 'Premiere で開く' : '開く';
-  return `<div class="pfile-line"><button type="button" class="pfile-btn" data-open-file="${esc(path)}"
-    title="${esc(`${path}\n${local ? '押すと開く' : '押すとパスをコピー'}`)}"><span class="pfile-icon" aria-hidden="true">▶</span>${verb}<span class="pfile-name">${esc(fileNameOf(path))}</span></button></div>`;
+  return `<button type="button" class="small pfile-btn" data-open-file="${esc(path)}"
+    title="${esc(`${fileNameOf(path)}\n${path}\n${local ? '押すと開く' : '押すとパスをコピー'}`)}">${local ? '開く' : 'パス'}</button>`;
 }
 
 function openLocalFile(path) {
@@ -1017,7 +1016,6 @@ function projectRow(p, { mode }) {
         </div>
         <div class="title">${esc(p.title) || '<span class="muted">（案件名なし）</span>'}</div>
         <div class="sub">${shortDate(p.startDate)} 〜 ${shortDate(p.dueDate)} ・ 請求 ${monthLabel(p.billingMonth)}${p.memo ? ` ・ ${esc(p.memo)}` : ''}</div>
-        ${projectFileTag(p)}
       </div>
       <div class="money">
         <small>${priceFormula(p)}</small>
@@ -1027,6 +1025,7 @@ function projectRow(p, { mode }) {
       <div class="actions">
         ${actions}
         <div class="row-sub-btns">
+          ${projectFileTag(p)}
           ${projectSnapshot(p)
     ? `<button class="ghost small view-invoice" data-project-invoice="${p.id}" title="発行した請求書を見る">請求書を見る</button>`
     : `<button class="ghost small" data-project-invoice="${p.id}" title="この案件だけの請求書を作る（単発の案件用）">請求書</button>`}
@@ -1046,7 +1045,7 @@ function projectCard(p) {
     <div class="project-card ${state.editingId === p.id ? 'is-editing' : ''}" style="${clientStyle(p.client)}">
       <div class="pc-head">
         <span class="due ${badge.cls}">${shortDate(p.dueDate)}<small>${badge.text}</small></span>
-        <b class="pc-amount">${yen(amountOf(p))}</b>
+        <span class="pc-head-right">${projectFileTag(p)}<b class="pc-amount">${yen(amountOf(p))}</b></span>
       </div>
       <div class="tags">
         <span class="client-chip">${esc(p.client)}</span>
