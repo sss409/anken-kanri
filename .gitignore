@@ -4,3 +4,5 @@ package-lock.json
 src/
 dist/
 .claude/
+tools/open-file/open_file.log
+__pycache__/

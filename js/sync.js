@@ -47,7 +47,7 @@ function sameData(a, b) {
 
 const Sync = {
   available: false,   // クライアント ID があり、https か localhost で開いている
-  status: 'off',      // off | needs-tap | syncing | ok | error
+  status: 'off',      // off | needs-tap | needs-login | syncing | ok | error
   lastSyncAt: null,
   hooks: null,        // { getLocal, applyMerged, onStatus }
   tokenClient: null,
@@ -55,6 +55,7 @@ const Sync = {
   running: false,
   again: false,
   timer: null,
+  refreshing: null,   // 更新用の鍵で合鍵を取り直している途中の Promise
 };
 
 function syncPref(key, value) {
@@ -73,10 +74,92 @@ function savedTokenRecord() {
 }
 const savedToken = () => savedTokenRecord()?.accessToken ?? null;
 
+// ---------- ログインを 1 回で済ませる（中継あり・0.31.0） ----------
+// 最初の 1 回だけ Google のログイン画面へ移り、「更新用の鍵」をもらってこの端末に残す。
+// 合鍵（1 時間）が切れたら、中継（Apps Script。クライアントの秘密はそこだけにある）に更新用の鍵を渡して、裏で新しい合鍵をもらう。
+const relayOn = () => typeof TOKEN_RELAY_URL === 'string' && !!TOKEN_RELAY_URL;
+const savedRefresh = () => (relayOn() ? syncPref('syncRefresh') : null);
+// 同期できるログインが残っているか（合鍵が生きている・または更新用の鍵がある）
+const hasLogin = () => !!(savedToken() || savedRefresh());
+// 中継があるのに更新用の鍵がまだ無い（いままでのログインのまま）
+const needsRelayLogin = () => relayOn() && !savedRefresh();
+// ログインし直しが要る時の状態（中継ありは「ログインし直す」、なしは「タップして同期」）
+const reloginStatus = () => (relayOn() ? 'needs-login' : 'needs-tap');
+// ログインの戻り先（index.html の有無を問わず同じにする。Google Cloud の「承認済みのリダイレクト URI」にこれを入れる）
+const relayRedirect = () => location.origin + location.pathname.replace(/index\.html$/, '');
+
+function saveAccessToken(t) {
+  syncPref('syncToken', JSON.stringify({ accessToken: t.access_token, expiresAt: Date.now() + t.expires_in * 1000, scope: t.scope ?? '' }));
+}
+
+async function relayCall(body) {
+  // 文字列の本文（text/plain）で送ると、前もっての確認（preflight）なしで Apps Script に届く
+  const res = await fetch(TOKEN_RELAY_URL, { method: 'POST', body: JSON.stringify({ ...body, client_id: GOOGLE_CLIENT_ID }) });
+  if (!res.ok) throw new Error(`ログインの中継 ${res.status}`);
+  return res.json();
+}
+
+function startRelayLogin() {
+  const state = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+  syncPref('loginState', state);
+  location.assign(`https://accounts.google.com/o/oauth2/v2/auth?${new URLSearchParams({
+    client_id: GOOGLE_CLIENT_ID, redirect_uri: relayRedirect(), response_type: 'code', scope: wantedScopes(),
+    access_type: 'offline', prompt: 'consent', include_granted_scopes: 'true', state,
+  })}`);
+}
+
+// Google のログイン画面から戻ってきた時（URL に ?code= がある）
+async function finishRelayLogin() {
+  const q = new URLSearchParams(location.search);
+  const code = q.get('code');
+  if (!code && !q.get('error')) return;
+  history.replaceState(null, '', relayRedirect() + location.hash);
+  const expect = syncPref('loginState');
+  syncPref('loginState', null);
+  if (!relayOn()) return;
+  if (!code || !expect || q.get('state') !== expect) {
+    setStatus(reloginStatus(), q.get('error') === 'access_denied' ? '' : 'ログインできませんでした');
+    return;
+  }
+  try {
+    const t = await relayCall({ action: 'exchange', code, redirect_uri: relayRedirect() });
+    if (t.error || !t.access_token) throw new Error(t.error_description || t.error || '合鍵が返りませんでした');
+    saveAccessToken(t);
+    if (t.refresh_token) {
+      syncPref('syncRefresh', t.refresh_token);
+      syncPref('syncRefreshScope', t.scope ?? '');
+    }
+    syncPref('syncEnabled', '1');
+  } catch (e) {
+    setStatus('error', `ログインできませんでした（${e.message}）`);
+  }
+}
+
+// 使える合鍵を返す（切れていれば、更新用の鍵で裏で取り直す。同時に何度呼ばれても取り直しは 1 回）
+async function ensureToken() {
+  const token = savedToken();
+  if (token) return token;
+  if (!savedRefresh()) throw new AuthError();
+  Sync.refreshing ??= (async () => {
+    try {
+      const t = await relayCall({ action: 'refresh', refresh_token: savedRefresh() });
+      if (t.error === 'invalid_grant') { syncPref('syncRefresh', null); throw new AuthError(); } // 取り消された・6 か月使わなかった
+      if (t.error || !t.access_token) throw new Error(t.error_description || t.error || '合鍵が返りませんでした');
+      saveAccessToken({ ...t, scope: t.scope ?? syncPref('syncRefreshScope') });
+      return t.access_token;
+    } finally {
+      Sync.refreshing = null;
+    }
+  })();
+  return Sync.refreshing;
+}
+
 // Claude 連携がオンなら、マイドライブのアプリが作ったファイルだけを扱う権限（drive.file）も求める
 const wantedScopes = () => (linkOn() ? `${DRIVE_SCOPE} ${FILE_SCOPE}` : DRIVE_SCOPE);
 // いまの合鍵で Claude 連携ができるか（古い合鍵には範囲の記録がないので、できない扱い）
-const tokenHasFileScope = () => (savedTokenRecord()?.scope ?? '').split(' ').includes(FILE_SCOPE);
+// （合鍵が切れていても、更新用の鍵をもらった時の範囲で分かる）
+const grantedScope = () => savedTokenRecord()?.scope ?? (savedRefresh() ? syncPref('syncRefreshScope') : '') ?? '';
+const tokenHasFileScope = () => (grantedScope() ?? '').split(' ').includes(FILE_SCOPE);
 
 function setStatus(status, detail = '') {
   Sync.status = status;
@@ -102,7 +185,7 @@ function initTokenClient() {
     scope: DRIVE_SCOPE,
     callback: (resp) => {
       if (resp.error) { setStatus('error', 'ログインできませんでした'); return; }
-      syncPref('syncToken', JSON.stringify({ accessToken: resp.access_token, expiresAt: Date.now() + resp.expires_in * 1000, scope: resp.scope ?? '' }));
+      saveAccessToken(resp);
       syncPref('syncEnabled', '1');
       syncNow();
     },
@@ -117,29 +200,35 @@ async function initSync(hooks) {
   Sync.hooks = hooks;
   Sync.available = !!GOOGLE_CLIENT_ID && location.protocol !== 'file:';
   if (!Sync.available) { setStatus('off'); return; }
-  setStatus(syncPref('syncEnabled') ? (savedToken() ? 'ok' : 'needs-tap') : 'off');
+  await finishRelayLogin();
+  setStatus(syncPref('syncEnabled') ? (hasLogin() ? 'ok' : reloginStatus()) : 'off');
   try {
     await loadGis();
     initTokenClient();
   } catch (e) {
     if (syncPref('syncEnabled')) setStatus('error', e.message);
   }
-  if (syncPref('syncEnabled') && savedToken()) syncNow();
+  if (syncPref('syncEnabled') && hasLogin()) syncNow();
   // Google の合鍵は 1 時間で切れる。切れた後、画面のどこかを最初に押した時にログインし直して同期する
   // （同期ボタンを探して押さなくてよいように。ポップアップは押した中でしか出せないので click で拾う）
   document.addEventListener('click', autoRelogin, true);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible' || !syncPref('syncEnabled')) return;
-    if (savedToken()) syncNow(); else setStatus('needs-tap');
+    if (hasLogin()) syncNow(); else setStatus(reloginStatus());
   });
   // Claude 連携がオンの間は、開いている間 5 分ごとに受け箱を見る（Claude の変更が早く出るように）
   setInterval(() => {
-    if (document.visibilityState === 'visible' && linkOn() && syncPref('syncEnabled') && savedToken() && tokenHasFileScope()) syncNow();
+    if (document.visibilityState === 'visible' && linkOn() && syncPref('syncEnabled') && hasLogin() && tokenHasFileScope()) syncNow();
   }, 5 * 60_000);
 }
 
 // 同期ボタン（クリックの中で呼ぶこと。ポップアップを出すため）
 function onSyncButton() {
+  if (relayOn()) {
+    // 更新用の鍵があり権限も足りていれば同期だけ。無ければ 1 回だけ Google のログイン画面へ
+    if (savedRefresh() && (!linkOn() || tokenHasFileScope())) syncNow(); else startRelayLogin();
+    return;
+  }
   if (savedToken() && (!linkOn() || tokenHasFileScope())) { syncNow(); return; }
   if (!Sync.tokenClient) {
     setStatus('error', 'Google のログイン部品がまだ読み込まれていません。少し待ってからもう一度押してください');
@@ -154,7 +243,8 @@ function onSyncButton() {
 
 // 合鍵が切れていたら、押した中でログインし直す（同期ボタン自体は onSyncButton が受けるので除く。1 分に 1 回まで）
 function autoRelogin(e) {
-  if (!Sync.available || !Sync.tokenClient || !syncPref('syncEnabled') || savedToken()) return;
+  // 中継ありは裏で取り直すので要らない（ログイン画面へ勝手に移らないように）
+  if (relayOn() || !Sync.available || !Sync.tokenClient || !syncPref('syncEnabled') || savedToken()) return;
   if (e.target?.closest?.('#btn-sync')) return;
   if (Date.now() - (Sync.lastAutoLogin ?? 0) < 60_000) return;
   Sync.lastAutoLogin = Date.now();
@@ -162,8 +252,12 @@ function autoRelogin(e) {
 }
 
 function stopSync() {
+  const revoke = (t) => fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(t)}`, { method: 'POST', mode: 'no-cors' }).catch(() => {});
   const token = savedToken();
-  if (token && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(token, () => {});
+  if (token) revoke(token);
+  if (savedRefresh()) revoke(savedRefresh());
+  syncPref('syncRefresh', null);
+  syncPref('syncRefreshScope', null);
   syncPref('syncToken', null);
   syncPref('syncEnabled', null);
   Sync.fileId = null;
@@ -173,7 +267,7 @@ function stopSync() {
 // データを変えたら呼ぶ（まとめて少し後に同期）
 function scheduleSync() {
   if (!Sync.available || !syncPref('syncEnabled')) return;
-  if (!savedToken()) { setStatus('needs-tap'); return; }
+  if (!hasLogin()) { setStatus(reloginStatus()); return; }
   clearTimeout(Sync.timer);
   Sync.timer = setTimeout(syncNow, 1500);
 }
@@ -182,11 +276,14 @@ function scheduleSync() {
 
 class AuthError extends Error {}
 
-async function drive(url, opts = {}) {
-  const token = savedToken();
-  if (!token) throw new AuthError();
+async function drive(url, opts = {}, retried = false) {
+  const token = await ensureToken();
   const res = await fetch(url, { ...opts, headers: { ...opts.headers, Authorization: `Bearer ${token}` } });
-  if (res.status === 401) { syncPref('syncToken', null); throw new AuthError(); }
+  if (res.status === 401) {
+    syncPref('syncToken', null);
+    if (!retried && savedRefresh()) return drive(url, opts, true); // 合鍵だけ切れていた時は取り直して 1 回だけやり直す
+    throw new AuthError();
+  }
   if (!res.ok) throw new Error(`Google ドライブ ${res.status}`);
   return res;
 }
@@ -245,9 +342,11 @@ async function syncNow() {
     if (!Sync.fileId) Sync.fileId = await createFile(payload);
     else if (!sameData(merged, remote)) await updateFile(Sync.fileId, payload);
     Sync.lastSyncAt = new Date();
-    setStatus('ok');
+    // 中継を入れたのに、まだいままでのログインのまま → 1 回ログインし直してもらう（同期は今の合鍵で続く）
+    if (needsRelayLogin()) setStatus('needs-login', '押して 1 回ログインし直すと、次からはログインが要らなくなります');
+    else setStatus('ok');
   } catch (e) {
-    if (e instanceof AuthError) setStatus('needs-tap');
+    if (e instanceof AuthError) setStatus(reloginStatus());
     else setStatus('error', navigator.onLine ? e.message : 'オフラインです');
   } finally {
     Sync.running = false;
