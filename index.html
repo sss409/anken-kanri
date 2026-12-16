@@ -790,6 +790,16 @@
     </div>
   </dialog>
 
+  <!-- 案件の詳細（一覧の行・カードを押すと全画面で開く。0.34.0） -->
+  <dialog class="project-detail" id="project-detail" aria-labelledby="project-detail-title">
+    <div class="pd-head">
+      <div class="pd-head-main" id="project-detail-head"></div>
+      <button class="ghost icon-btn" id="project-detail-close" aria-label="閉じる">✕</button>
+    </div>
+    <div class="pd-body" id="project-detail-body"></div>
+    <div class="pd-foot" id="project-detail-foot"></div>
+  </dialog>
+
   <button class="fab" id="fab-add" aria-label="案件を追加">＋</button>
 
   <script src="js/util.js"></script>
