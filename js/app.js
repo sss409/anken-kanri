@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.32.3';
+const APP_VERSION = '0.33.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1055,7 +1055,7 @@ function renderActiveList() {
   const allActive = state.projects.filter((p) => p.status === 'active');
   const active = allActive
     .filter((p) => state.editorFilter == null || (p.editor ?? '') === state.editorFilter)
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.startDate.localeCompare(b.startDate));
+    .sort((a, b) => byDueThenNo(a, b) || a.startDate.localeCompare(b.startDate));
   const overdue = active.filter((p) => p.dueDate < todayStr()).length;
   const byStage = (s) => active.filter((p) => (p.stage ?? null) === s).length;
   const parts = [
@@ -1207,7 +1207,7 @@ function renderClients() {
   $('client-groups').innerHTML = shown.map((client) => {
     const ps = state.projects.filter((p) => p.client === client && inPeriod(p));
     const total = ps.reduce((s, p) => s + amountOf(p), 0);
-    const byDue = (a, b) => a.dueDate.localeCompare(b.dueDate);
+    const byDue = byDueThenNo;
     const started = ps.filter((p) => p.status === 'active' && p.startDate <= today).sort(byDue);
     const upcoming = ps.filter((p) => p.status === 'active' && p.startDate > today).sort(byDue);
     const done = ps.filter((p) => p.status === 'done').sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? ''));
@@ -1520,7 +1520,7 @@ function renderDirector() {
 
 // 進行中の案件を担当編集者ごとに（自分で編集する分は最後）
 function assignmentHtml() {
-  const active = state.projects.filter((p) => p.status === 'active').sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const active = state.projects.filter((p) => p.status === 'active').sort(byDueThenNo);
   const groups = new Map();
   for (const p of active) {
     const k = p.editor ?? '';
@@ -1613,7 +1613,7 @@ function renderBilling() {
       <details class="card bill-detail" style="${clientStyle(r.client)}">
         <summary><span class="client-chip">${esc(r.client)}</span><span>${r.items.length}件</span><b>${yen(r.total)}</b></summary>
         <ul>
-          ${r.items.sort((a, b) => a.dueDate.localeCompare(b.dueDate)).map((p) => `
+          ${r.items.sort(byDueThenNo).map((p) => `
             <li>
               <span class="kind-tag ${p.kind}">${KIND_LABEL[p.kind]}</span>
               <span class="grow">${esc(p.title) || '<span class="muted">（案件名なし）</span>'}</span>
@@ -1736,7 +1736,7 @@ function renderCalendar() {
   const monthStart = `${state.calMonth}-01`;
   const monthEnd = fmtDate(last);
   const inMonth = items.filter((p) => p.startDate <= monthEnd && p.dueDate >= monthStart)
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    .sort(byDueThenNo);
   $('cal-agenda').innerHTML = inMonth.length
     ? `<h3 class="section-title">${monthLabel(state.calMonth)}の案件（納期順）</h3>` + inMonth.map((p) => {
       const overdue = p.status === 'active' && p.dueDate < today;

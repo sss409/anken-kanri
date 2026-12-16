@@ -47,7 +47,7 @@ function invoiceProjects() {
   }
   return state.projects
     .filter((p) => p.billingMonth === inv.month && p.client === inv.client)
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+    .sort(byDueThenNo);
 }
 
 // 1 案件 1 行。1分あたりの案件は「数量＝尺の合計（分）・単価＝1分あたり」、追加料金はその下に 1 項目 1 行

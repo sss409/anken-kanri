@@ -88,3 +88,17 @@ function clientHue(name) {
 
 const newId = () =>
   (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
+
+// 案件名の中の番号（#12・⑬・第3話・１２ など、最初に出る数）。無ければ null（0.33.0）
+function titleNo(title) {
+  const m = String(title ?? '').normalize('NFKC').match(/\d+/);
+  return m ? Number(m[0]) : null;
+}
+// 納期の順。納期が同じなら案件名の番号の小さい順（番号の無い物は後ろ）、次に案件名
+function byDueThenNo(a, b) {
+  const d = (a.dueDate ?? '').localeCompare(b.dueDate ?? '');
+  if (d) return d;
+  const na = titleNo(a.title), nb = titleNo(b.title);
+  if (na !== nb) return na == null ? 1 : nb == null ? -1 : na - nb;
+  return String(a.title ?? '').localeCompare(String(b.title ?? ''), 'ja', { numeric: true });
+}
