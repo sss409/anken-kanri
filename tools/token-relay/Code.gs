@@ -25,6 +25,8 @@ function doPost(e) {
   let params;
   if (req.action === 'exchange' && req.code) {
     params = { grant_type: 'authorization_code', code: req.code, redirect_uri: req.redirect_uri || 'postmessage' };
+    // AI の窓口（tools/anken-mcp）は PKCE でログインするので、合言葉も Google に渡す
+    if (req.code_verifier) params.code_verifier = req.code_verifier;
   } else if (req.action === 'refresh' && req.refresh_token) {
     params = { grant_type: 'refresh_token', refresh_token: req.refresh_token };
   } else {

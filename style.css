@@ -1165,3 +1165,17 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .qt-def > input:first-child { grid-column: 1 / -1; }
 .qt-def input, .qt-def select { min-width: 0; }
 .qt-def-add { border-bottom: 0; }
+
+/* AI とつなぐ（設定画面） */
+.ai-note { font-size: 12px; color: var(--warn); background: var(--surface-2); border-radius: 8px; padding: 8px 10px; margin: 0 0 10px; line-height: 1.6; }
+.ai-steps { margin: 0 0 6px; padding-left: 20px; font-size: 13px; line-height: 1.7; }
+.ai-steps li { padding: 4px 0; }
+.ai-pick { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.ai-seg { flex: 1 1 200px; }
+.ai-seg button.active { background: var(--accent-soft); color: var(--accent); }
+.ai-cmd { margin: 6px 0; padding: 8px 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+#ai-section code { font-size: 11px; background: var(--surface-2); padding: 1px 4px; border-radius: 4px; }
+.ai-prompt { max-height: 220px; overflow-y: auto; }
+.ai-more { margin: 4px 0 10px; font-size: 13px; }
+.ai-more summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+.ai-more .segmented { max-width: 260px; margin-bottom: 6px; }

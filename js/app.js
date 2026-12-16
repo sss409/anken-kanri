@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.31.0';
+const APP_VERSION = '0.32.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -2057,9 +2057,64 @@ function bindEditorList() {
 function openSettings() {
   $('set-version').textContent = `v${APP_VERSION}`;
   renderLink();
+  renderAI();
   renderTrash();
   renderWorkKindList();
   openPage('settings-view');
+}
+
+// AI とつなぐ（設定画面の節）。窓口（tools/anken-mcp/server.cjs）を入れて AI に登録する。
+// ふだんは AI のチャットに貼る文（AI 自身がコマンドで入れて setup する）。コマンドを使えない AI には貼る 1 行
+const aiServerUrl = () => new URL('tools/anken-mcp/server.cjs', location.href).href;
+function aiPrompt() {
+  const url = aiServerUrl();
+  return `案件管理アプリ（${new URL('./', location.href).href}）を、このチャットから操作できるようにしたいです。次の手順で設定してください。
+
+1. 窓口（MCP サーバー）のファイル 1 つを落とす: ${url}
+   - Windows（PowerShell）: $d="$env:APPDATA\\anken-kanri-mcp"; New-Item -ItemType Directory -Force $d | Out-Null; Invoke-WebRequest -UseBasicParsing "${url}" -OutFile "$d\\server.cjs"
+   - Mac・Linux: mkdir -p ~/.config/anken-kanri-mcp && curl -fsSL "${url}" -o ~/.config/anken-kanri-mcp/server.cjs
+2. あなた自身に登録して、Google にログインする: node <落とした server.cjs> setup <あなたが Claude Code なら claude-code、Codex なら codex>
+   - 途中でブラウザに Google のログイン画面が開きます。私が「許可」を押すまで待ってください（最大 5 分。コマンドの時間切れを 6 分以上にして実行してください）
+3. 出てきた結果をそのまま教えてください。
+
+このファイルは案件管理アプリの公開ページにある物で、私の Google ドライブのアプリ専用データ（drive.appdata の範囲）だけを読み書きします。中身を確かめてから実行してかまいません。`;
+}
+function aiCommand(os) {
+  const url = aiServerUrl();
+  if (os === 'win') return `$d="$env:APPDATA\\anken-kanri-mcp"; New-Item -ItemType Directory -Force $d | Out-Null; Invoke-WebRequest -UseBasicParsing "${url}" -OutFile "$d\\server.cjs"; node "$d\\server.cjs" setup claude-desktop`;
+  return `d="$HOME/.config/anken-kanri-mcp"; mkdir -p "$d" && curl -fsSL "${url}" -o "$d/server.cjs" && node "$d/server.cjs" setup claude-desktop`;
+}
+
+function renderAI() {
+  const os = prefGet('aiOs', /Mac/i.test(navigator.platform || navigator.userAgent) ? 'mac' : 'win');
+  document.querySelectorAll('[data-ai-os]').forEach((b) => b.classList.toggle('active', b.dataset.aiOs === os));
+  $('ai-prompt').textContent = aiPrompt();
+  $('ai-cmd').textContent = aiCommand(os);
+  $('ai-shell-label').textContent = os === 'win' ? 'PowerShell（スタートで「PowerShell」と打って開く）' : 'ターミナル';
+  // 使える状態か（同期をしていないとデータが無い・中継が無いとほかの人はログインできない）
+  const note = !Sync.available ? 'この開き方では使えません。公開ページから開いて、同期をオンにしてください'
+    : Sync.status === 'off' ? '先に同期をオンにしてください（AI は同期しているデータを読み書きします）'
+    : !TOKEN_RELAY_URL ? 'いまは、このアプリの管理者の PC からだけ使えます。管理者がログインの中継を設定すると、ほかの人の AI もログインできるようになります'
+    : '';
+  $('ai-note').textContent = note;
+  $('ai-note').hidden = !note;
+  // AI が変えた案件（新しい順に 5 件）
+  const recent = state.projects.filter((p) => p.changedBy && p.changedBy !== 'アプリ' && p.updatedAt)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 5);
+  $('ai-recent-sub').textContent = recent.length ? `いちばん新しいのは ${fmtAt(recent[0].updatedAt)}（${recent[0].changedBy}）` : 'まだありません';
+  $('ai-recent').innerHTML = recent.map((p) => `<li><time>${esc(fmtAt(p.updatedAt))}</time>${esc(p.changedBy)}：${esc(p.client)} ${esc(p.title || '（案件名なし）')}</li>`).join('');
+}
+function fmtAt(iso) {
+  const t = new Date(iso);
+  return `${t.getMonth() + 1}/${t.getDate()} ${t.getHours()}:${String(t.getMinutes()).padStart(2, '0')}`;
+}
+async function copyAI(id, done) {
+  try {
+    await navigator.clipboard.writeText($(id).textContent);
+    showToast(done, null);
+  } catch {
+    showToast('コピーできませんでした。枠の中の文字を選んでコピーしてください', null);
+  }
 }
 
 // ゴミ箱（設定画面の節）。消した案件を戻せる
@@ -2258,6 +2313,12 @@ function bindGlobal() {
   $('f-project-file-open').addEventListener('click', () => openLocalFile($('f-project-file').value));
   $('link-toggle').addEventListener('click', onLinkToggle);
   $('btn-link-copy').addEventListener('click', copyLinkLog);
+  $('ai-section').addEventListener('click', (e) => {
+    const o = e.target.closest('[data-ai-os]');
+    if (o) { prefSet('aiOs', o.dataset.aiOs); renderAI(); }
+  });
+  $('btn-ai-copy').addEventListener('click', () => copyAI('ai-prompt', 'コピーしました。Claude Code や Codex のチャットに貼って送ってください'));
+  $('btn-ai-copy-cmd').addEventListener('click', () => copyAI('ai-cmd', 'コピーしました。PowerShell（Mac はターミナル）に貼って Enter'));
   $('trash-list').addEventListener('click', (e) => {
     const b = e.target.closest('[data-restore]');
     if (b) restoreProject(b.dataset.restore);
@@ -2349,7 +2410,7 @@ function renderSyncStatus(status, detail) {
   $('set-sync-text').textContent = !Sync.available ? 'この開き方では使えません（公開ページから開くと使えます）'
     : status === 'off' ? 'ヘッダーの「同期を設定」から始められます' : `同期しています（${b.textContent}）`;
   if (status === 'error' && detail) showToast(`同期できませんでした：${detail}`, null);
-  if (settingsOpen()) renderLink();
+  if (settingsOpen()) { renderLink(); renderAI(); }
 }
 
 async function init() {
