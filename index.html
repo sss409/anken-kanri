@@ -624,7 +624,6 @@
         <p class="set-help">自分の PC の AI から、この案件管理のデータ（同期している Google アカウントの物）を見たり、足したり、直したりできます。案件・請求をふつうの言葉で頼めます（例：「今月の請求をまとめて」「〇〇の納期を 12/28 にして」）。書く前に AI が「何が変わるか」を見せ、OK した時だけ書きます。ほかの人のデータには触れません。</p>
         <p class="ai-note" id="ai-note" hidden></p>
         <ol class="ai-steps">
-          <li>PC に <a href="https://nodejs.org/" target="_blank" rel="noopener">Node.js</a>（18 以上）を入れておく</li>
           <li>下の文を「コピー」して、Claude Code や Codex のチャットに貼って送る。AI が窓口を入れて自分に登録し、Google のログイン画面を開きます
             <pre class="ai-cmd ai-prompt" id="ai-prompt"></pre>
             <button type="button" class="ghost small" id="btn-ai-copy">コピー</button>
@@ -634,7 +633,7 @@
         </ol>
         <details class="ai-more">
           <summary>コマンドを使えない AI（Claude Desktop のチャットなど）の時</summary>
-          <p class="set-help"><span id="ai-shell-label">PowerShell</span> に下の 1 行を貼って Enter すると、Claude Desktop に登録してログインまで進みます。終わったら Claude Desktop を一度終了して開き直します。</p>
+          <p class="set-help">先に PC に <a href="https://nodejs.org/" target="_blank" rel="noopener">Node.js</a>（18 以上）を入れて、<span id="ai-shell-label">PowerShell</span> に下の 1 行を貼って Enter すると、Claude Desktop に登録してログインまで進みます。終わったら Claude Desktop を一度終了して開き直します。</p>
           <div class="segmented ai-seg" id="ai-os-seg">
             <button data-ai-os="win">Windows</button>
             <button data-ai-os="mac">Mac</button>
