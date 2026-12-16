@@ -38,11 +38,24 @@
 ### いちばん簡単：AI のチャットからつなぐ
 アプリの歯車（設定）→「**AI とつなぐ**」を開きます。
 1. 出ている文を「コピー」して、Claude Code か Codex のチャットに貼って送る
-   - Node.js（18 以上）が無ければ、AI が入れます（Windows は winget、Mac は brew）
-   - AI が窓口のファイル 1 つ（`server.cjs`）を `%APPDATA%\anken-kanri-mcp\`（Mac は `~/.config/anken-kanri-mcp/`）に落とし、`node server.cjs setup claude-code`（Codex なら `setup codex`）で自分に登録して、Google のログインを始めます。リポジトリは要りません
-   - AI がコマンドを実行してよいか聞いてきたら許可します。setup は 1〜2 分で終わり、Google の「許可」は裏の窓口が最大 5 分待つので、AI のコマンドが時間切れになりません
+   - AI は **1 行のコマンドを 1 回** 実行します。窓口のファイル 1 つ（`server.cjs`）を `%APPDATA%\anken-kanri-mcp\`（Mac は `~/.config/anken-kanri-mcp/`）に落とし、`setup claude-code`（Codex なら `setup codex`）で自分に登録して、Google のログインを始めます。リポジトリは要りません
+   - AI がコマンドを実行してよいか聞いてきたら許可します（ふつうは 1 回）。setup は 1〜2 分で終わり、Google の「許可」は裏の窓口が最大 5 分待つので、AI のコマンドが時間切れになりません
+   - Node.js（18 以上）が無いと言われた時だけ、AI が先に入れます（Windows は winget、Mac は brew）
 2. 開いた Google の画面で、このアプリと同じアカウントで「許可」を押す（1 回だけ）
-3. AI で新しい会話を始めると（Codex は開き直すと）、「今月の請求をまとめて」のように頼めます
+3. **そのまま同じ会話で**「今月の請求をまとめて」のように頼めます。AI は `node server.cjs call anken_list` のようにコマンドで道具を使います。次の会話からは（Codex は開き直すと）、案件管理の道具として出ます
+
+### ターミナルから道具を呼ぶ（call）
+MCP の登録を読み直さなくても、コマンド 1 つで道具を使えます。setup の直後の会話で AI が使う形です。
+```powershell
+node server.cjs tools
+node server.cjs call anken_list status=all
+node server.cjs call anken_show project=サンプル客B
+node server.cjs call anken_update project=aaaa changes.dueDate=2026-12-28 changes.count=4
+node server.cjs call anken_update confirm=1a2b3c
+```
+- 引数は `key=value` を並べるか、JSON 1 つ（`{"status":"all"}`）。物の中の項目は `changes.dueDate=…` のように点でつなぎます。PowerShell 5.1 は JSON の `"` を落とすことがあるので、`key=value` の形が確かです
+- 書き込みは MCP と同じ 2 段です。1 回目の下見で出た確認コードを `confirm=` で渡すと書きます。確認コードは次の呼び出しへ渡すため、15 分だけ `pending.json` に残します
+- `anken_login` は、許可待ちを裏の窓口に任せて 1 分で戻ります
 
 **コマンドを使えない AI（Claude Desktop のチャットなど）の時**は、同じ節の「コマンドを使えない AI の時」を開き、Windows か Mac を選んで、出た 1 行を PowerShell（Mac はターミナル）に貼ります。窓口を落として `setup claude-desktop` まで行い、Claude Desktop の設定ファイルに足します（前の中身は `.bak` に残ります）。Claude Desktop を一度終了して開き直してください。
 

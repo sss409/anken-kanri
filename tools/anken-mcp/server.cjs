@@ -24,7 +24,7 @@ const crypto = require('crypto');
 const readline = require('readline');
 const { execFile, spawn } = require('child_process');
 
-const SERVER_VERSION = '1.3.0';
+const SERVER_VERSION = '1.4.0';
 const ROOT = path.join(__dirname, '../..');
 const APP_URL = process.env.ANKEN_APP_URL || 'https://sss409.github.io/anken-kanri/';
 const BASE_CONF = process.platform === 'win32' ? (process.env.APPDATA || os.homedir()) : path.join(os.homedir(), '.config');
@@ -32,6 +32,7 @@ const CONF_DIR = process.env.ANKEN_MCP_CONF || path.join(BASE_CONF, 'anken-kanri
 const TOKEN_FILE = path.join(CONF_DIR, 'token.json');
 const LOGIN_STATE = path.join(CONF_DIR, 'login-state.json'); // 裏のログイン（setup が起こす）の様子
 const OPS_FILE = path.join(CONF_DIR, 'ops.json');
+const PENDING_FILE = path.join(CONF_DIR, 'pending.json'); // ターミナルから call した時だけ、下見の確認コードを次の呼び出しへ渡す
 // 自分で作った「デスクトップ アプリ」の OAuth クライアントがあれば、中継を通さずに使う（無ければアプリのクライアント＋中継）
 const CLIENT_FILES = [process.env.ANKEN_CLIENT_JSON, path.join(CONF_DIR, 'client.json'), path.join(BASE_CONF, 'anken-kanri-claude', 'client.json')].filter(Boolean);
 const PORT = Number(process.env.ANKEN_MCP_PORT || 8779); // 中継の時は Google Cloud のリダイレクト URI に http://127.0.0.1:8779 を足しておく
@@ -299,6 +300,7 @@ function normDate(v, name, { allowNull = false } = {}) {
 // ---------- 書き込み（2 段） ----------
 const Pending = new Map(); // code → { tool, patch, until }
 let clientLabel = 'AI';
+let CLI_MODE = false; // call で動いている時
 
 function opsLog() { return readJson(OPS_FILE, { done: [] }); }
 function recordOp(id, summary) {
@@ -363,7 +365,7 @@ async function writeFlow(tool, args, build) {
   if (trial?.result === 'skipped') throw new UserError(trial.detail);
   const code = crypto.randomBytes(3).toString('hex');
   Pending.set(code, { tool, patch, until: Date.now() + CONFIRM_TTL });
-  return ok(`【まだ書いていません：下見】\n${preview}\n\n使う人にこの内容を見せて了承をもらってから、同じ道具（${tool}）を confirm: "${code}" を付けてもう一度呼ぶと書きます（15 分有効）。`);
+  return ok(`【まだ書いていません：下見】\n${preview}\n\n使う人にこの内容を見せて了承をもらってから、同じ道具（${tool}）を confirm: "${code}" を付けてもう一度呼ぶと書きます（15 分有効）。${CLI_MODE ? `\nターミナルからは: node "${__filename}" call ${tool} confirm=${code}` : ''}`);
 }
 
 // ---------- 道具 ----------
@@ -405,6 +407,14 @@ const TOOLS = [
     description: 'ブラウザで Google のログイン画面を開く。使う人が自分のアカウントで許可すると、以後はログイン不要（約 6 か月使わないか、許可を取り消すまで）。開かない時は返した URL を使う人に渡す。',
     inputSchema: S({}),
     run: async () => {
+      if (CLI_MODE) { // ターミナルから：このプロセスはすぐ終わるので、許可待ちは裏の窓口に任せる
+        const lines = [];
+        const r = await loginInBackground(60000, (t) => lines.push(t));
+        if (r === 'done') lines.push('✓ Google にログインしました');
+        else if (r === 'waiting') lines.push('… まだ「許可」が押されていません。押せば裏で待っている窓口がログインを済ませます（5 分まで）。済んだら anken_status で確かめてください');
+        else throw new UserError(`ログインできませんでした: ${r}`);
+        return ok(lines.join('\n'));
+      }
       const { url } = await startLogin(true);
       return ok(`ブラウザで Google のログイン画面を開きました。案件管理アプリで使っているのと同じアカウントで許可してください（5 分以内）。\n開かない時はこの URL を開いてください:\n${url}\n\n許可が終わったら anken_status で確かめてください。`);
     },
@@ -702,6 +712,8 @@ async function setupFor(tool) {
     else throw new UserError(`ログインできませんでした: ${r}`);
   }
   say(`\n準備ができました。${kind === 'desktop' ? 'Claude Desktop を一度終了して（タスクトレイからも）開き直す' : kind === 'code' ? 'Claude Code で新しい会話を始める（今の会話では /mcp で読み直せることもある）' : 'Codex を開き直す'}と、案件管理の道具（anken_list など）が使えます。`);
+  const me = `node "${__filename}"`;
+  say(`${readJson(TOKEN_FILE)?.refresh_token ? '' : 'ログインが済んだら、'}今の会話でもすぐ使えます（開き直さなくてよい）:\n  ${me} call anken_list\n  ${me} call anken_show project=<案件名かid>\n  ${me} tools   ← 道具と引数の一覧\n書き込み（足す・変える・完了など）は、1 回目が下見と確認コード。使う人の了承を得てから confirm=<コード> を付けてもう一度呼ぶと書きます。`);
 }
 
 // 裏でログインを待つ窓口を起こし、最大 wait ミリ秒だけ結果を待つ。返り値: 'done' | 'waiting' | エラーの文
@@ -726,6 +738,58 @@ async function loginInBackground(wait, say) {
     if (st?.state === 'error') return st.message;
   }
   return shown ? 'waiting' : '裏の窓口が動き出しませんでした（node server.cjs login で直接ログインできます）';
+}
+
+// ターミナルから道具を 1 つ呼ぶ（登録した直後の会話でも、開き直さずに使えるように）
+//   引数は JSON 1 つ（{"status":"all"}）か、key=value を並べる（PowerShell で引用符が消えても通る）
+function parseCallArgs(rest, schema) {
+  if (rest.length === 1 && /^\s*\{/.test(rest[0])) {
+    try { return JSON.parse(rest[0]); } catch { throw new UserError('引数の JSON が読めません。key=value の形でも渡せます'); }
+  }
+  const o = {};
+  for (const a of rest) {
+    const i = a.indexOf('=');
+    if (i < 1) throw new UserError(`引数は key=value の形で渡してください: ${a}`);
+    const k = a.slice(0, i); const v = a.slice(i + 1);
+    // 文字の項目（確認コード・日付など）はそのまま。数・真偽・物の項目だけ形を読む
+    const t = [schema?.properties?.[k]?.type].flat();
+    let val = v;
+    if (v === 'null' || (!t.includes('string') && /^(true|false|-?\d+(\.\d+)?|[\[{].*)$/s.test(v))) { try { val = JSON.parse(v); } catch {} }
+    // changes.dueDate=2026-12-28 のように点でつなぐと、物の中の項目になる（JSON の引用符が消える PowerShell 5.1 向け）
+    const [top, ...sub] = k.split('.');
+    if (sub.length) {
+      if (val === v && /^(true|false|-?\d+(\.\d+)?)$/.test(v) && !/^0\d/.test(v)) val = JSON.parse(v);
+      let cur = (o[top] ??= {});
+      for (const sk of sub.slice(0, -1)) cur = (cur[sk] ??= {});
+      cur[sub.at(-1)] = val;
+    } else o[k] = val;
+  }
+  return o;
+}
+async function cliCall(name, rest) {
+  const tool = TOOLS.find((t) => t.name === name || t.name === `anken_${name}`);
+  if (!tool) throw new UserError(`知らない道具: ${name}（node server.cjs tools で一覧）`);
+  await ensureApp();
+  const now = Date.now();
+  for (const [k, v] of Object.entries(readJson(PENDING_FILE, {}))) if (v.until > now) Pending.set(k, v);
+  CLI_MODE = true;
+  clientLabel = process.env.ANKEN_MCP_BY || 'AI（ターミナル）';
+  try {
+    const r = await tool.run(parseCallArgs(rest, tool.inputSchema));
+    if (r.isError) process.exitCode = 1;
+    console.log(r.content.map((c) => c.text).join('\n'));
+  } finally {
+    writeJson(PENDING_FILE, Object.fromEntries([...Pending].filter(([, v]) => v.until > Date.now())));
+  }
+}
+function cliTools() {
+  const lines = ['ターミナルからの呼び方: node server.cjs call <道具> key=value ...（または JSON 1 つ）', ''];
+  for (const t of TOOLS) {
+    const props = Object.entries(t.inputSchema?.properties ?? {}).map(([k, v]) => `${k}${(t.inputSchema.required ?? []).includes(k) ? '*' : ''}`);
+    lines.push(`${t.name}: ${t.description.replaceAll('{FIELDS}', App.FIELDS.join('・')).split('\n')[0]}`);
+    if (props.length) lines.push(`  引数: ${props.join(' ')}（* は必須）`);
+  }
+  return lines.join('\n');
 }
 
 // Claude Desktop の設定に足す（ストア版の置き場所も見る。前の中身は .bak に残す）
@@ -756,7 +820,7 @@ function addToClaudeDesktop() {
   return done;
 }
 
-module.exports = { get App() { return App; }, ensureApp, TOOLS, handle, findProject, CONF_DIR, _test: { Pending, setLoader: (l, s) => { loadData = l; saveData = s; } } };
+module.exports = { get App() { return App; }, ensureApp, TOOLS, handle, findProject, CONF_DIR, _test: { Pending, cliCall, cliTools, parseCallArgs, setLoader: (l, s) => { loadData = l; saveData = s; } } };
 if (require.main === module) {
   const cmd = process.argv[2];
   if (!cmd) serve();
@@ -778,6 +842,11 @@ if (require.main === module) {
         writeJson(LOGIN_STATE, { state: 'error', message: e.message, at: new Date().toISOString() });
       }
       process.exitCode = 0; setTimeout(() => process.exit(0), 500).unref();
+    } else if (cmd === 'call') {
+      await cliCall(process.argv[3], process.argv.slice(4));
+    } else if (cmd === 'tools') {
+      await ensureApp();
+      console.log(cliTools());
     } else if (cmd === 'status') {
       console.log((await TOOLS[0].run({})).content[0].text);
     } else if (cmd === 'setup') {
@@ -789,7 +858,7 @@ if (require.main === module) {
       if (fs.existsSync(TOKEN_FILE)) fs.unlinkSync(TOKEN_FILE);
       console.log('ログインの印を消しました（Google 側の許可は https://myaccount.google.com/permissions で取り消せます）');
     } else {
-      console.error('使い方: node server.cjs [login|status|logout|desktop|setup <claude-code|codex|claude-desktop>]（引数なしで MCP サーバー）');
+      console.error('使い方: node server.cjs [setup <claude-code|codex|claude-desktop>|status|tools|call <道具> key=value ...|login|logout|desktop]（引数なしで MCP サーバー）');
       process.exit(2);
     }
   })().then(() => {
