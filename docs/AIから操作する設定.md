@@ -37,12 +37,12 @@
 
 ### いちばん簡単：AI のチャットからつなぐ
 アプリの歯車（設定）→「**AI とつなぐ**」を開きます。
-1. PC に [Node.js](https://nodejs.org/)（18 以上）を入れる
-2. 出ている文を「コピー」して、Claude Code か Codex のチャットに貼って送る
+1. 出ている文を「コピー」して、Claude Code か Codex のチャットに貼って送る
+   - Node.js（18 以上）が無ければ、AI が入れます（Windows は winget、Mac は brew）
    - AI が窓口のファイル 1 つ（`server.cjs`）を `%APPDATA%\anken-kanri-mcp\`（Mac は `~/.config/anken-kanri-mcp/`）に落とし、`node server.cjs setup claude-code`（Codex なら `setup codex`）で自分に登録して、Google のログインを始めます。リポジトリは要りません
-   - AI がコマンドを実行してよいか聞いてきたら許可します。ログインを待つ間（最大 5 分）コマンドが続くので、時間切れを 6 分以上にするよう文に書いてあります
-3. 開いた Google の画面で、このアプリと同じアカウントで「許可」を押す（1 回だけ）
-4. AI で新しい会話を始めると（Codex は開き直すと）、「今月の請求をまとめて」のように頼めます
+   - AI がコマンドを実行してよいか聞いてきたら許可します。setup は 1〜2 分で終わり、Google の「許可」は裏の窓口が最大 5 分待つので、AI のコマンドが時間切れになりません
+2. 開いた Google の画面で、このアプリと同じアカウントで「許可」を押す（1 回だけ）
+3. AI で新しい会話を始めると（Codex は開き直すと）、「今月の請求をまとめて」のように頼めます
 
 **コマンドを使えない AI（Claude Desktop のチャットなど）の時**は、同じ節の「コマンドを使えない AI の時」を開き、Windows か Mac を選んで、出た 1 行を PowerShell（Mac はターミナル）に貼ります。窓口を落として `setup claude-desktop` まで行い、Claude Desktop の設定ファイルに足します（前の中身は `.bak` に残ります）。Claude Desktop を一度終了して開き直してください。
 

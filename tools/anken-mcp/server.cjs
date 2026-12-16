@@ -22,14 +22,15 @@ const vm = require('vm');
 const http = require('http');
 const crypto = require('crypto');
 const readline = require('readline');
-const { execFile } = require('child_process');
+const { execFile, spawn } = require('child_process');
 
-const SERVER_VERSION = '1.2.0';
+const SERVER_VERSION = '1.3.0';
 const ROOT = path.join(__dirname, '../..');
 const APP_URL = process.env.ANKEN_APP_URL || 'https://sss409.github.io/anken-kanri/';
 const BASE_CONF = process.platform === 'win32' ? (process.env.APPDATA || os.homedir()) : path.join(os.homedir(), '.config');
 const CONF_DIR = process.env.ANKEN_MCP_CONF || path.join(BASE_CONF, 'anken-kanri-mcp');
 const TOKEN_FILE = path.join(CONF_DIR, 'token.json');
+const LOGIN_STATE = path.join(CONF_DIR, 'login-state.json'); // 裏のログイン（setup が起こす）の様子
 const OPS_FILE = path.join(CONF_DIR, 'ops.json');
 // 自分で作った「デスクトップ アプリ」の OAuth クライアントがあれば、中継を通さずに使う（無ければアプリのクライアント＋中継）
 const CLIENT_FILES = [process.env.ANKEN_CLIENT_JSON, path.join(CONF_DIR, 'client.json'), path.join(BASE_CONF, 'anken-kanri-claude', 'client.json')].filter(Boolean);
@@ -232,6 +233,7 @@ async function accessToken() {
 // ---------- ドライブ（アプリ専用の場所の anken-kanri.json） ----------
 async function drive(url, opts = {}) {
   const res = await fetch(url, { ...opts, headers: { ...opts.headers, Authorization: `Bearer ${await accessToken()}` } });
+  if (res.status === 401 || res.status === 403) await res.body?.cancel().catch(() => {}); // 読まない中身は捨てる（残すと Windows で終わる時に落ちる）
   if (res.status === 401) { Token.access = null; throw new UserError('Google ドライブに断られました（401）。anken_login でログインし直してください'); }
   if (res.status === 403) throw new UserError('Google ドライブに断られました（403）。ログインの時に、ドライブの許可のチェックを入れたか確かめてください');
   if (!res.ok) throw new Error(`Google ドライブ ${res.status} ${(await res.text()).slice(0, 200)}`);
@@ -684,20 +686,46 @@ async function setupFor(tool) {
     if (!r.ok) throw new UserError(`登録できませんでした: ${r.out}`);
     say(`✓ ${kind === 'code' ? 'Claude Code（どのフォルダでも使える user の範囲）' : 'Codex'} に「anken-kanri」を登録しました`);
   }
-  // ログイン
+  // ログイン（AI のコマンドが時間切れにならないよう、許可を待つのは裏の別の窓口に任せる）
   const t = readJson(TOKEN_FILE, null);
   if (t?.refresh_token) {
     say('✓ Google はログイン済みです');
   } else if (authMode() === 'none') {
     say('… Google のログインは、アプリの管理者がログインの中継を設定してからできます（設定後に node server.cjs login）');
   } else {
-    const { url, done } = await startLogin(!process.env.ANKEN_NO_OPEN);
-    say(`ブラウザで Google のログイン画面を開きました。案件管理アプリと同じアカウントで「許可」を押してください（5 分待ちます）。開かない時は次の URL:\n${url}`);
-    await done;
-    say('✓ Google にログインしました');
-    say((await TOOLS[0].run({})).content[0].text);
+    const r = await loginInBackground(Number(process.env.ANKEN_SETUP_WAIT) || 90000, say);
+    if (r === 'done') {
+      say('✓ Google にログインしました');
+      say(await TOOLS[0].run({}).then((x) => x.content[0].text, (e) => `（データはまだ読めません: ${e.message}）`));
+    }
+    else if (r === 'waiting') say('… まだ「許可」が押されていません。ブラウザで押せば、裏で待っている窓口がログインを済ませます（開いてから 5 分まで）。間に合わなかった時は、もう一度 setup してください');
+    else throw new UserError(`ログインできませんでした: ${r}`);
   }
   say(`\n準備ができました。${kind === 'desktop' ? 'Claude Desktop を一度終了して（タスクトレイからも）開き直す' : kind === 'code' ? 'Claude Code で新しい会話を始める（今の会話では /mcp で読み直せることもある）' : 'Codex を開き直す'}と、案件管理の道具（anken_list など）が使えます。`);
+}
+
+// 裏でログインを待つ窓口を起こし、最大 wait ミリ秒だけ結果を待つ。返り値: 'done' | 'waiting' | エラーの文
+async function loginInBackground(wait, say) {
+  const now = Date.now();
+  let st = readJson(LOGIN_STATE, null);
+  const alive = st?.state === 'waiting' && now - Date.parse(st.at) < 290000;
+  if (!alive) {
+    writeJson(LOGIN_STATE, { state: 'starting', at: new Date().toISOString() });
+    const env = { ...process.env, ANKEN_MCP_CONF: CONF_DIR };
+    spawn(process.execPath, [__filename, 'login-bg'], { detached: true, stdio: 'ignore', windowsHide: true, env }).unref();
+  }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let shown = false;
+  for (const end = now + wait; Date.now() < end; await sleep(500)) {
+    st = readJson(LOGIN_STATE, null);
+    if (st?.url && !shown) {
+      shown = true;
+      say(`ブラウザで Google のログイン画面を開きました。案件管理アプリと同じアカウントで「許可」を押してください。開かない時は次の URL を開きます:\n${st.url}`);
+    }
+    if (st?.state === 'done') return 'done';
+    if (st?.state === 'error') return st.message;
+  }
+  return shown ? 'waiting' : '裏の窓口が動き出しませんでした（node server.cjs login で直接ログインできます）';
 }
 
 // Claude Desktop の設定に足す（ストア版の置き場所も見る。前の中身は .bak に残す）
@@ -739,6 +767,17 @@ if (require.main === module) {
       console.log('ブラウザで Google のログイン画面を開きます。開かない時は次の URL を開いてください:\n' + url);
       await done;
       console.log(`✓ ログインしました（${TOKEN_FILE}）`);
+    } else if (cmd === 'login-bg') {
+      // setup が起こす裏のログイン。様子は login-state.json に書く
+      try {
+        const { url, done } = await startLogin(!process.env.ANKEN_NO_OPEN);
+        writeJson(LOGIN_STATE, { state: 'waiting', url, at: new Date().toISOString() });
+        await done;
+        writeJson(LOGIN_STATE, { state: 'done', at: new Date().toISOString() });
+      } catch (e) {
+        writeJson(LOGIN_STATE, { state: 'error', message: e.message, at: new Date().toISOString() });
+      }
+      process.exitCode = 0; setTimeout(() => process.exit(0), 500).unref();
     } else if (cmd === 'status') {
       console.log((await TOOLS[0].run({})).content[0].text);
     } else if (cmd === 'setup') {
@@ -753,5 +792,8 @@ if (require.main === module) {
       console.error('使い方: node server.cjs [login|status|logout|desktop|setup <claude-code|codex|claude-desktop>]（引数なしで MCP サーバー）');
       process.exit(2);
     }
-  })().catch((e) => { console.error(`✗ ${e.message}`); process.exit(1); });
+  })().then(() => {
+    // 自然に終わるのを待つと、Windows で通信の後始末とぶつかって落ちることがあるので、少し置いてから終える
+    if (cmd !== 'login-bg') setTimeout(() => process.exit(0), 300);
+  }, (e) => { console.error(`✗ ${e.message}`); setTimeout(() => process.exit(1), 300); });
 }

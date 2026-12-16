@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.32.0';
+const APP_VERSION = '0.32.1';
 
 const $ = (id) => document.getElementById(id);
 
@@ -2070,12 +2070,14 @@ function aiPrompt() {
   const url = aiServerUrl();
   return `案件管理アプリ（${new URL('./', location.href).href}）を、このチャットから操作できるようにしたいです。次の手順で設定してください。
 
+0. Node.js（18 以上）があるか node --version で確かめる。無ければ入れる（Windows: winget install -e --id OpenJS.NodeJS.LTS、Mac: brew install node。入れた後は、node の場所を PATH に足すか、入った node をフルパスで使ってください）
 1. 窓口（MCP サーバー）のファイル 1 つを落とす: ${url}
    - Windows（PowerShell）: $d="$env:APPDATA\\anken-kanri-mcp"; New-Item -ItemType Directory -Force $d | Out-Null; Invoke-WebRequest -UseBasicParsing "${url}" -OutFile "$d\\server.cjs"
    - Mac・Linux: mkdir -p ~/.config/anken-kanri-mcp && curl -fsSL "${url}" -o ~/.config/anken-kanri-mcp/server.cjs
-2. あなた自身に登録して、Google にログインする: node <落とした server.cjs> setup <あなたが Claude Code なら claude-code、Codex なら codex>
-   - 途中でブラウザに Google のログイン画面が開きます。私が「許可」を押すまで待ってください（最大 5 分。コマンドの時間切れを 6 分以上にして実行してください）
-3. 出てきた結果をそのまま教えてください。
+2. あなた自身に登録して、Google のログインを始める: node <落とした server.cjs> setup <あなたが Claude Code なら claude-code、Codex なら codex>
+   - 1〜2 分で終わります。ブラウザに Google のログイン画面が開くので、私が「許可」を押します。開かない時は、出てきた URL を私に見せてください
+   - 「まだ許可が押されていません」と出ても、裏で待っているので、私が押せば済みます
+3. 出てきた結果をそのまま教えてください。終わったら、新しい会話（Codex は開き直し）で使えるようになります。
 
 このファイルは案件管理アプリの公開ページにある物で、私の Google ドライブのアプリ専用データ（drive.appdata の範囲）だけを読み書きします。中身を確かめてから実行してかまいません。`;
 }
