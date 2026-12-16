@@ -1192,9 +1192,10 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .project-detail[open] { display: flex; flex-direction: column; }
 .project-detail::backdrop { background: rgba(0, 0, 0, .45); }
 .pd-head, .pd-body, .pd-foot { width: 100%; }
+.pd-body { padding-bottom: calc(24px + env(safe-area-inset-bottom)) !important; }
 .pd-head {
   display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
-  padding: 14px max(18px, calc((100vw - 880px) / 2)); background: var(--surface); border-bottom: 1px solid var(--border);
+  padding: 14px max(18px, calc((100vw - 880px) / 2)) 8px; background: var(--surface);
 }
 .pd-head-main { min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .pd-title { font-size: 20px; line-height: 1.4; margin: 0; word-break: break-word; }
@@ -1222,7 +1223,7 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .pd-deliveries { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
 .pd-foot {
   display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
-  padding: 10px max(18px, calc((100vw - 880px) / 2)) calc(10px + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--border);
+  padding: 8px max(18px, calc((100vw - 880px) / 2)); background: var(--surface); border-bottom: 1px solid var(--border);
 }
 .pd-foot .stage-btns { display: flex; gap: 6px; }
 .pd-foot-right { display: flex; gap: 6px; margin-left: auto; }
