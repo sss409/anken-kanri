@@ -16,6 +16,7 @@
   データ export [--out] / import <ファイル> --yes
   .company  company [--dry-run] / link <jobファイル> <案件>
   提出   deliveries [--dry-run] [--all]（提出フォルダの動画を案件に入れる。company でも毎回する）
+  開く   projectfiles [--dry-run]（PC の .prproj を案件に入れて、一覧に「開く」を出す。company でも毎回する）
 <案件> は id の先頭 6 文字以上か、案件名・クライアント名の一部。
 書き込む前に、写し・受け箱・書き換える jobs のファイルを <.company>/.anken/backup/<日時>/ に必ずコピーする。
 """
@@ -604,6 +605,159 @@ def cmd_deliveries(a) -> None:
         raise Stop(f'提出した動画はアプリ v{".".join(map(str, DELIVERY_APP))} 以降が取り込みます。写しは v{m.get("appVersion") or "?"} が書いたもの。'
                    '新しい版を公開して、アプリを開いて同期してから使ってください')
     save_patches(patches, m, ib)
+    print('受け箱に追加しました（アプリが次に同期した時に取り込みます）')
+
+# ---------- プロジェクトファイル（projectFile、アプリ 0.31.0 から一覧に「開く」が出る） ----------
+# 案件に .prproj のパスが入っていないと「開く」が出ない。手で入れなくて済むよう、
+#  1. .company の進行メモ（進行.md・経過.md）に書いてある .prproj（案件名と合う物を先・次に新しい物）
+#  2. 無ければ、クライアントのフォルダ（E:\<クライアント> と提出フォルダの親）にある、案件名と合う .prproj（新しい物）
+# を入れる。オーナーが手で入れた・直したパスは上書きしない（このツールが前に入れた値のままの時だけ新しくする）
+
+PFILE_APP = (0, 31, 0)
+PFILE_STATE = WORK / 'projectfiles.json'
+PRPROJ_RE = re.compile(r'[A-Za-z]:\\[^\n\r`"*?<>|]*?\.prproj', re.I)
+PFILE_SKIP_DIRS = {'Adobe Premiere Pro Auto-Save', 'Auto-Save', 'Motion Graphics Template Media',
+                   'Adobe Premiere Pro Video Previews', 'Adobe Premiere Pro Audio Previews',
+                   'Adobe Premiere Pro Captured and Generated', '$RECYCLE.BIN', 'node_modules'}
+PFILE_DEPTH = 6
+
+
+def usable_prproj(path: str) -> bool:
+    p = Path(path)
+    return p.suffix.lower() == '.prproj' and 'Auto-Save' not in path and p.is_file()
+
+
+def mtime_of(path: str) -> float:
+    try:
+        return Path(path).stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+PFILE_JUNK_RE = re.compile(r'控え|backup|バックアップ|没|test|テスト|仕上げ前|コピー|_old|share|共有', re.I)
+
+
+def not_junk(path: str) -> bool:
+    """控え・テスト・コピー・共有用は、ほかに無い時だけ選ぶ"""
+    return not PFILE_JUNK_RE.search(path)
+
+
+def pf_hit(core: str, title: str) -> int:
+    """案件名と合う長さ。案件名の【OW】のような印を除いた形でも比べる（ファイル名には付けないことが多い）"""
+    return max(name_hit(core, name_core(title)), name_hit(core, name_core(re.sub(r'【[^】]*】', '', title or ''))))
+
+
+def pick_prproj(paths, title: str) -> str:
+    """案件名と合う物を先に、次に控え・テストでない物、同じなら新しい物"""
+    cand = sorted({x for x in paths if usable_prproj(x)},
+                  key=lambda x: (pf_hit(name_core(Path(x).stem), title) > 0, not_junk(x), mtime_of(x)), reverse=True)
+    return cand[0] if cand else ''
+
+
+def job_prproj_paths(job: Path) -> list[str]:
+    out = []
+    for f in ('進行.md', '経過.md'):
+        fp = job.parent / f if job.name == '進行.md' else job
+        try:
+            out += PRPROJ_RE.findall(fp.read_text(encoding='utf-8', errors='replace'))
+        except OSError:
+            pass
+        if job.name != '進行.md':
+            break
+    return [x.strip() for x in out]
+
+
+def scan_prproj(roots: list[str]) -> list[dict]:
+    out, seen = [], set()
+    for r in roots:
+        base = Path(r)
+        if not base.is_dir() or str(base) in seen:
+            continue
+        seen.add(str(base))
+        depth0 = len(base.parts)
+        for dirpath, dirnames, filenames in os.walk(base):
+            if len(Path(dirpath).parts) - depth0 >= PFILE_DEPTH:
+                dirnames[:] = []
+            dirnames[:] = [d for d in dirnames if d not in PFILE_SKIP_DIRS and not d.startswith('.')]
+            for f in filenames:
+                if f.lower().endswith('.prproj'):
+                    fp = str(Path(dirpath) / f)
+                    out.append({'path': fp, '_core': name_core(Path(f).stem), 'at': mtime_of(fp)})
+    return out
+
+
+def find_projectfiles(v: dict) -> dict:
+    """{案件id: パス}（入れてよい案件だけ）"""
+    limit = (dt.date.fromisoformat(today()) - dt.timedelta(days=60)).isoformat()
+    ps = [p for p in v['projects'].values() if p.get('client')
+          and (p.get('status') != 'done' or (p.get('completedAt') or p.get('dueDate') or '') >= limit)]
+    auto = json.loads(PFILE_STATE.read_text(encoding='utf-8')) if PFILE_STATE.exists() else {}
+    ps = [p for p in ps if not (p.get('projectFile') or '').strip() or (p.get('projectFile') or '').strip() == auto.get(p['id'])]
+    found = {}
+    from_job = {}
+    for job in job_files():
+        _, fm = read_fm(job)
+        if fm.get('anken_id'):
+            from_job.setdefault(fm['anken_id'], []).extend(job_prproj_paths(job))
+    rest = []
+    for p in ps:
+        hit = pick_prproj(from_job.get(p['id'], []), p.get('title'))
+        if hit:
+            found[p['id']] = hit
+        if not hit or not not_junk(hit):   # 控えしか書いていなければ、フォルダの本体を探す（無ければ控えのまま）
+            rest.append(p)
+    if rest:
+        dconf = delivery_conf(p['client'] for p in v['projects'].values() if p.get('client'))
+        by_client: dict[str, list[dict]] = {}
+        for p in rest:
+            by_client.setdefault(p['client'], []).append(p)
+        for client, cps in by_client.items():
+            roots = [rf'E:\{client}'] + [str(Path(r).parent) for r in dconf['roots'].get(client) or []]
+            files = scan_prproj(roots)
+            for p in cps:
+                title = p.get('title')
+                lo, _ = delivery_window(p)
+                hits = [f for f in files if pf_hit(f['_core'], title)
+                        and dt.date.fromtimestamp(f['at']).isoformat() >= lo]
+                hits = [f for f in hits if not_junk(f['path'])] or ([] if p['id'] in found else hits)
+                if hits:
+                    found[p['id']] = max(hits, key=lambda f: (not_junk(f['path']), pf_hit(f['_core'], title), f['at']))['path']
+    return found
+
+
+def projectfile_patches(m: dict, ib: dict) -> tuple[list, list[str], dict]:
+    v = view(m, ib)
+    found = find_projectfiles(v)
+    patches, report = [], []
+    for pid, path in found.items():
+        p = v['projects'][pid]
+        patch = make_update(m, ib, pid, {'projectFile': path}, 'PC の .prproj から')
+        if patch:
+            patches.append(patch)
+            report.append(f'→ 「{p.get("title")}」: プロジェクトファイル {path}')
+    return patches, report, found
+
+
+def save_pfile_state(found: dict) -> None:
+    auto = json.loads(PFILE_STATE.read_text(encoding='utf-8')) if PFILE_STATE.exists() else {}
+    auto.update(found)
+    WORK.mkdir(parents=True, exist_ok=True)
+    PFILE_STATE.write_text(json.dumps(auto, ensure_ascii=False, indent=1), encoding='utf-8')
+
+
+def cmd_projectfiles(a) -> None:
+    m, ib = load_mirror(), load_inbox()
+    patches, report, found = projectfile_patches(m, ib)
+    print('\n'.join(report) or '新しく入れるプロジェクトファイルはありません')
+    if not patches:
+        return
+    if a.dry_run:
+        print('（--dry-run なので書いていません）')
+        return
+    if app_version(m) < PFILE_APP:
+        raise Stop(f'プロジェクトファイルはアプリ v{".".join(map(str, PFILE_APP))} 以降が取り込みます。アプリを開いて同期してから使ってください')
+    save_patches(patches, m, ib)
+    save_pfile_state(found)
     print('受け箱に追加しました（アプリが次に同期した時に取り込みます）')
 
 # ---------- 日付・月 ----------
@@ -2060,6 +2214,16 @@ def cmd_company(a) -> None:
         d_patches = []
     patches += d_patches
     report += d_report
+    # プロジェクトファイル（アプリ 0.31.0 から一覧に「開く」が出る）
+    pf_found = {}
+    try:
+        pf_patches, pf_report, pf_found = projectfile_patches(m, {**ib, 'patches': (ib.get('patches') or []) + patches})
+    except Exception as e:
+        pf_patches, pf_report = [], [f'⚠ プロジェクトファイルを探せなかった: {e}']
+    if pf_patches and app_version(m) < PFILE_APP:
+        pf_patches = []
+    patches += pf_patches
+    report += pf_report
     if a.dry_run:
         print('\n'.join(report) or 'そろえる所はありません')
         print('\n（--dry-run なので書いていません）')
@@ -2071,6 +2235,8 @@ def cmd_company(a) -> None:
             log(f'.company に反映 {job_key(job)} （バックアップ {dest.name}）')
         if patches:
             save_patches(patches, m, ib)
+            if pf_patches:
+                save_pfile_state(pf_found)
     summary = render_summary(m, load_inbox())  # 今書いたパッチも重ねて出す
     try:  # 日次の突き合わせ（P-34・P-46）。作れなくても、そろえは止めない
         daily = daily_check_lines()
@@ -2486,6 +2652,8 @@ def main() -> int:
     sub.add_parser('sync', help='Claude から同期 1 回分（アプリを開かずに受け箱を取り込み、写しを新しくする。drive-sync.cjs）')
     s = sub.add_parser('deliveries', help='提出フォルダの動画を案件に入れる（--all で古い完了済みも）')
     s.add_argument('--dry-run', action='store_true'); s.add_argument('--all', action='store_true')
+    s = sub.add_parser('projectfiles', help='PC の .prproj を案件のプロジェクトファイルに入れる（一覧に「開く」が出る）')
+    s.add_argument('--dry-run', action='store_true')
     s = sub.add_parser('link', help='jobs のファイルに案件を結び付ける'); s.add_argument('job'); s.add_argument('query')
     s = sub.add_parser('work', help='作業枠（start [種類] で始める・break で休憩・resume で戻る・end で終える・edit で中身を後から・list で合計）')
     s.add_argument('action', choices=['start', 'break', 'resume', 'end', 'edit', 'list'])
@@ -2505,7 +2673,7 @@ def main() -> int:
          'billing': cmd_billing, 'bill': cmd_bill, 'director': cmd_director, 'calendar': cmd_calendar, 'clients': cmd_clients,
          'price': cmd_price, 'extra-item': cmd_extra_item, 'editor': cmd_editor, 'setting': cmd_setting, 'invoice': cmd_invoice,
          'export': cmd_export, 'import': cmd_import,
-         'company': cmd_company, 'daily': cmd_daily, 'sync': cmd_sync, 'deliveries': cmd_deliveries, 'link': cmd_link, 'work': cmd_work}[a.cmd](a)
+         'company': cmd_company, 'daily': cmd_daily, 'sync': cmd_sync, 'deliveries': cmd_deliveries, 'projectfiles': cmd_projectfiles, 'link': cmd_link, 'work': cmd_work}[a.cmd](a)
     except Stop as e:
         print(f'止めました: {e}', file=sys.stderr)
         return 1
