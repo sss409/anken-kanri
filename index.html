@@ -377,6 +377,12 @@
             <input id="f-progress" type="text" maxlength="60" placeholder="例: カット初稿提出済み・戻り待ち">
           </label>
           <textarea id="f-memo" rows="2" aria-label="メモ" placeholder="素材の場所・修正の内容など"></textarea>
+          <label><span>プロジェクトファイル <small>（.prproj などのパス。PC では一覧の「開く」で開けます）</small></span>
+            <span class="pfile-row">
+              <input id="f-project-file" type="text" spellcheck="false" placeholder="例: E:\サンプル客B\ショート\1216\サンプル客B_1216.prproj">
+              <button type="button" class="ghost small" id="f-project-file-open">開く</button>
+            </span>
+          </label>
         </section>
 
         <section class="card form-sec" id="f-deliveries-sec" hidden>

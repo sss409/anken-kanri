@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.30.0';
+const APP_VERSION = '0.31.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -343,6 +343,29 @@ function openRequest(id) {
   $('request-view-sub').textContent = `${p.client}${p.title ? ` ・ ${p.title}` : ''}`;
   $('request-view-text').textContent = p.request || '';
   $('request-view').showModal();
+}
+
+// ---------- プロジェクトファイルを開く（0.31.0） ----------
+// PC（Windows）では anken-open: のリンクで、PC に登録した受け口（tools/open-file）が既定のアプリで開く。
+// 受け口が無い端末（スマホなど）ではパスをコピーする
+const projectFileOf = (p) => (typeof p.projectFile === 'string' ? p.projectFile.trim() : '');
+const fileNameOf = (path) => path.replace(/^.*[\\/]/, '');
+const canOpenLocal = () => /Windows/.test(navigator.userAgent);
+
+function projectFileTag(p) {
+  const path = projectFileOf(p);
+  if (!path) return '';
+  return `<button type="button" class="pfile-tag" data-open-file="${esc(path)}"
+    title="${esc(`${path}\n${canOpenLocal() ? '押すと開く' : '押すとパスをコピー'}`)}">${canOpenLocal() ? '開く' : 'パス'} ${esc(fileNameOf(path))}</button>`;
+}
+
+function openLocalFile(path) {
+  path = (path ?? '').trim().replace(/^"(.*)"$/, '$1');
+  if (!path) { showToast('プロジェクトファイルのパスが入っていません', null); return; }
+  if (!canOpenLocal()) { copyPath(path); return; }
+  // 受け口が登録されていないと何も起きないので、開けなかった時のために言い添える
+  location.href = `anken-open:${encodeURIComponent(path)}`;
+  showToast(`${fileNameOf(path)} を開いています（開かない時は docs/プロジェクトファイルを開く設定.md の受け口を PC に入れてください）`, null);
 }
 
 async function copyPath(path, what = 'パス') {
@@ -688,6 +711,7 @@ function startEdit(id) {
   $('f-memo').value = p.memo ?? '';
   $('f-progress').value = p.progress ?? '';
   $('f-request').value = p.request ?? '';
+  $('f-project-file').value = projectFileOf(p);
   renderDeliveries(p);
   $('f-editor').value = p.editor ?? '';
   $('f-fee').value = p.feeUnit ?? '';
@@ -779,6 +803,7 @@ function readForm() {
     memo: $('f-memo').value.trim(),
     progress: $('f-progress').value.trim(),
     request: $('f-request').value.trim(),
+    projectFile: $('f-project-file').value.trim().replace(/^"(.*)"$/, '$1'),
   };
   if (!v.client) return { error: 'クライアント名を入れてください' };
   if ($('f-price').value === '' || !(v.unitPrice >= 0)) return { error: '単価を入れてください' };
@@ -974,6 +999,7 @@ function projectRow(p, { mode }) {
           ${mode === 'active' ? stageTag(p) : ''}
           ${mode === 'active' ? progressTag(p) : ''}
           ${requestTag(p)}
+          ${projectFileTag(p)}
           ${deliveryTag(p)}
           ${editorTag(p)}
           ${p.invoicedAt ? `<span class="issued-tag" title="案件別の請求書を発行済み">請求書発行 ${shortDate(p.invoicedAt)}</span>` : ''}
@@ -2165,8 +2191,9 @@ function bindGlobal() {
   document.addEventListener('click', (e) => {
     const r = e.target.closest('[data-request]');
     if (r) { openRequest(r.dataset.request); return; }
-    const t = e.target.closest('[data-copy-path],[data-make-invoice],[data-project-invoice],[data-stage],[data-done],[data-undone],[data-edit],[data-inv],[data-bill-month],[data-client-filter],[data-editor-filter]');
+    const t = e.target.closest('[data-open-file],[data-copy-path],[data-make-invoice],[data-project-invoice],[data-stage],[data-done],[data-undone],[data-edit],[data-inv],[data-bill-month],[data-client-filter],[data-editor-filter]');
     if (!t) return;
+    if (t.dataset.openFile != null) { openLocalFile(t.dataset.openFile); return; }
     if (t.dataset.copyPath != null) { copyPath(t.dataset.copyPath, t.dataset.copyWhat); return; }
     if (t.dataset.editorFilter != null) {
       state.editorFilter = t.dataset.editorFilter === '*' ? null : t.dataset.editorFilter;
@@ -2228,6 +2255,7 @@ function bindGlobal() {
     if (file) await importData(file);
   });
   $('btn-sync').addEventListener('click', onSyncButton);
+  $('f-project-file-open').addEventListener('click', () => openLocalFile($('f-project-file').value));
   $('link-toggle').addEventListener('click', onLinkToggle);
   $('btn-link-copy').addEventListener('click', copyLinkLog);
   $('trash-list').addEventListener('click', (e) => {
@@ -2303,6 +2331,7 @@ const ICON_SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy
 const SYNC_LABEL = {
   off: '同期を設定',
   'needs-tap': 'タップして同期',
+  'needs-login': 'ログインし直す',
   syncing: '同期中…',
   error: '同期エラー',
 };
