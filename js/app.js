@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.33.3';
+const APP_VERSION = '0.34.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -400,6 +400,7 @@ function setTab(tab) {
 
 function renderAll() {
   renderClientOptions();
+  if ($('project-detail')?.open) renderDetail();
   if (state.tab === 'list') renderActiveList();
   if (state.tab === 'clients') renderClients();
   if (state.tab === 'calendar') renderCalendar();
@@ -1001,7 +1002,7 @@ function projectRow(p, { mode }) {
       </div>`
     : `<button class="ghost small" data-undone="${p.id}" title="進行中に戻す">戻す</button>`;
   return `
-    <div class="project-row ${state.editingId === p.id ? 'is-editing' : ''}" style="${clientStyle(p.client)}">
+    <div class="project-row ${state.editingId === p.id ? 'is-editing' : ''}" data-detail="${p.id}" style="${clientStyle(p.client)}">
       ${left}
       <div class="main">
         <div class="tags">
@@ -1042,7 +1043,7 @@ function projectCard(p) {
     `<button class="stage-btn ${stage} ${p.stage === stage ? 'on' : ''}" data-stage="${stage}" data-id="${p.id}"
       title="${p.stage === stage ? 'もう一度押すと一つ前に戻す' : tip}">${label}</button>`;
   return `
-    <div class="project-card ${state.editingId === p.id ? 'is-editing' : ''}" style="${clientStyle(p.client)}">
+    <div class="project-card ${state.editingId === p.id ? 'is-editing' : ''}" data-detail="${p.id}" style="${clientStyle(p.client)}">
       <div class="pc-head">
         <span class="due ${badge.cls}">${shortDate(p.dueDate)}<small>${badge.text}</small></span>
         <span class="pc-head-right">${projectFileTag(p)}<b class="pc-amount">${yen(amountOf(p))}</b></span>
@@ -1060,6 +1061,93 @@ function projectCard(p) {
         <button class="ghost small" data-edit="${p.id}">編集</button>
       </div>
     </div>`;
+}
+
+// 案件の詳細（0.34.0）：一覧の行・カードの何も無い所を押すと、全画面で全部の項目を出す
+function detailHtml(p) {
+  const active = p.status === 'active';
+  const item = (label, value) => (value ? `<div class="pd-item"><dt>${label}</dt><dd>${value}</dd></div>` : '');
+  const sec = (title, body) => (body ? `<section class="pd-sec"><h3>${title}</h3>${body}</section>` : '');
+  const text = (s) => `<div class="pd-text">${esc(s)}</div>`;
+  const path = projectFileOf(p);
+  const extras = extrasOf(p).map((x) => `<li>${esc(x.name)} <span class="muted">${yen(x.price)} × ${x.qty}</span> <b>${yen(x.price * x.qty)}</b></li>`).join('');
+  const outs = outsourcesOf(p).map((x) => `<li>${esc(x.work)}${x.to ? ` <span class="muted">（${esc(x.to)}）</span>` : ''} <b>${yen(x.amount)}</b></li>`).join('');
+  const deliveries = [...deliveriesOf(p)].reverse().map((d) => `
+    <li class="delivery-item">
+      <div class="delivery-head"><span class="delivery-label">${esc(d.label || '提出')}</span><span class="muted">${deliveryDate(d)}${d.size ? ` ・ ${fileSize(d.size)}` : ''}</span></div>
+      <div class="delivery-name" title="${esc(d.path)}">${esc(d.name || d.path)}</div>
+      <div class="delivery-path muted">${esc(folderOf(d.path))}</div>
+      <div class="delivery-btns">
+        <button type="button" class="ghost small" data-copy-path="${esc(d.path)}">パスをコピー</button>
+        <button type="button" class="ghost small" data-copy-path="${esc(folderOf(d.path))}" data-copy-what="フォルダのパス">フォルダのパスをコピー</button>
+      </div>
+    </li>`).join('');
+  const fee = feeOf(p);
+  const stageBtn = (stage, label) =>
+    `<button class="stage-btn ${stage} ${p.stage === stage ? 'on' : ''}" data-stage="${stage}" data-id="${p.id}">${label}</button>`;
+  return {
+    head: `
+      <div class="tags">
+        <span class="client-chip">${esc(p.client)}</span>
+        <span class="kind-tag ${p.kind}">${KIND_LABEL[p.kind]}</span>
+        ${active ? stageTag(p) : '<span class="stage-tag">完了</span>'}
+        ${editorTag(p)}
+      </div>
+      <h2 id="project-detail-title" class="pd-title">${esc(p.title) || '<span class="muted">（案件名なし）</span>'}</h2>`,
+    body: `
+      <div class="pd-top">
+        <div class="pd-due ${active ? dueBadge(p).cls : 'done'}">
+          <small>${active ? '納期' : '完了'}</small>
+          <b>${active ? shortDate(p.dueDate) : (p.completedAt ? shortDate(p.completedAt.slice(0, 10)) : '—')}</b>
+          ${active ? `<small>${dueBadge(p).text}</small>` : ''}
+        </div>
+        <div class="pd-amount"><small>請求額</small><b>${yen(amountOf(p))}</b><small>${priceFormula(p)}${extrasOf(p).length ? ` ＋ 追加 ${yen(extrasAmountOf(p))}` : ''}</small></div>
+      </div>
+      ${path ? `<div class="pd-file"><button type="button" class="pfile-btn pd-open" data-open-file="${esc(path)}">${canOpenLocal() ? '▶ 開く' : 'パスをコピー'}</button><span class="pd-file-name" title="${esc(path)}">${esc(fileNameOf(path))}<small class="muted">${esc(folderOf(path))}</small></span></div>` : ''}
+      ${sec('進行メモ', p.progress ? text(p.progress) + (p.changedBy && p.changedBy !== 'アプリ' ? `<div class="muted pd-by">${esc(p.changedBy)}が更新</div>` : '') : '')}
+      <section class="pd-sec"><h3>日付・お金</h3><dl class="pd-grid">
+        ${item('着手日', shortDate(p.startDate))}
+        ${item('納期', shortDate(p.dueDate))}
+        ${item('請求月', monthLabel(p.billingMonth))}
+        ${item('初稿提出', p.draftAt ? shortDate(p.draftAt) : '')}
+        ${item('修正の依頼', p.revisionAt ? shortDate(p.revisionAt) : '')}
+        ${item('完了', p.completedAt ? shortDate(p.completedAt.slice(0, 10)) : '')}
+        ${item('請求書発行', p.invoicedAt ? shortDate(p.invoicedAt.slice(0, 10)) : '')}
+        ${item('編集代', `${yen(baseAmountOf(p))} <span class="muted">（${priceFormula(p)}）</span>`)}
+        ${item('担当編集者', p.editor ? esc(p.editor) : '')}
+        ${item('委託費', editorFeeOf(p) ? `${yen(editorFeeOf(p))} <span class="muted">（単価 ${yen(p.feeUnit)}）</span>` : '')}
+        ${item('払う合計', fee ? yen(fee) : '')}
+        ${item('利益', fee ? yen(amountOf(p) - fee) : '')}
+      </dl></section>
+      ${sec('追加料金', extras ? `<ul class="pd-list">${extras}</ul>` : '')}
+      ${sec('外注', outs ? `<ul class="pd-list">${outs}</ul>` : '')}
+      ${sec('メモ', p.memo ? text(p.memo) : '')}
+      ${sec('依頼メッセージ', p.request ? text(p.request) : '')}
+      ${sec('提出した動画', deliveries ? `<ul class="delivery-list pd-deliveries">${deliveries}</ul>` : '')}`,
+    foot: `
+      ${active ? `<div class="stage-btns">${stageBtn('draft', '初稿')}${stageBtn('revision', '修正')}<button class="btn-done" data-done="${p.id}">完了</button></div>`
+    : `<button class="ghost small" data-undone="${p.id}">進行中に戻す</button>`}
+      <div class="pd-foot-right">
+        <button class="ghost small" data-project-invoice="${p.id}">${projectSnapshot(p) ? '請求書を見る' : '請求書'}</button>
+        <button class="small pd-edit" data-edit="${p.id}">編集</button>
+      </div>`,
+  };
+}
+
+function renderDetail() {
+  const p = byId(state.detailId);
+  if (!p) { if ($('project-detail').open) $('project-detail').close(); return; }
+  const h = detailHtml(p);
+  $('project-detail-head').innerHTML = h.head;
+  $('project-detail-body').innerHTML = h.body;
+  $('project-detail-foot').innerHTML = h.foot;
+}
+
+function openDetail(id) {
+  state.detailId = id;
+  renderDetail();
+  $('project-detail-body').scrollTop = 0;
+  if (!$('project-detail').open) $('project-detail').showModal();
 }
 
 function renderActiveList() {
@@ -2258,7 +2346,13 @@ function bindGlobal() {
     const r = e.target.closest('[data-request]');
     if (r) { openRequest(r.dataset.request); return; }
     const t = e.target.closest('[data-open-file],[data-copy-path],[data-make-invoice],[data-project-invoice],[data-stage],[data-done],[data-undone],[data-edit],[data-inv],[data-bill-month],[data-client-filter],[data-editor-filter]');
-    if (!t) return;
+    if (!t) {
+      // 行・カードの何も無い所（ボタンやリンクの外）を押したら詳細を開く
+      const row = e.target.closest('[data-detail]');
+      if (row && !e.target.closest('button, a, input, select, textarea, label') && !getSelection().toString()) openDetail(row.dataset.detail);
+      return;
+    }
+    if (t.closest('#project-detail') && (t.dataset.edit || t.dataset.projectInvoice)) $('project-detail').close();
     if (t.dataset.openFile != null) { openLocalFile(t.dataset.openFile); return; }
     if (t.dataset.copyPath != null) { copyPath(t.dataset.copyPath, t.dataset.copyWhat); return; }
     if (t.dataset.editorFilter != null) {
@@ -2337,6 +2431,8 @@ function bindGlobal() {
   $('btn-data-info').addEventListener('click', () => $('data-info').showModal());
   $('data-info-close').addEventListener('click', () => $('data-info').close());
   $('request-view-close').addEventListener('click', () => $('request-view').close());
+  $('project-detail-close').addEventListener('click', () => $('project-detail').close());
+  $('project-detail').addEventListener('close', () => { state.detailId = null; });
   $('request-view').addEventListener('click', (e) => { if (e.target === $('request-view')) $('request-view').close(); });
   $('request-view-copy').addEventListener('click', async () => {
     try {
