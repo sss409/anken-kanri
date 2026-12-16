@@ -547,10 +547,16 @@ def find_deliveries(v: dict, only_recent: bool = True) -> tuple[dict, list[str]]
                 if lo <= day <= hi:
                     sc = match_score(vd, name_core(p.get('title')))
                     if sc:
-                        hits.append((sc, p))
+                        # 着手より前にできた動画は、その案件の提出ではない（同じ素材の別案件と分ける。11/27）
+                        began = (p.get('startDate') or p.get('dueDate') or '')[:10]
+                        hits.append(((sc, 1 if began <= day else 0), p))
             if not hits:
                 continue
-            hits.sort(key=lambda h: -h[0])
+            hits.sort(key=lambda h: (-h[0][0], -h[0][1]))
+            # オーナーが選んだ案件（deliveries.json の pins: {動画の名前: 案件id}）を先にする（11/28 P-54）
+            pin = (conf.get('pins') or {}).get(vd['name'])
+            if pin:
+                hits = [h for h in hits if str(h[1]['id']).startswith(pin)] or hits
             if len(hits) > 1 and hits[0][0] == hits[1][0]:
                 notes.append(f'⚠ {vd["name"]} は {len(hits)} 件の案件に同じくらい合うので入れなかった: '
                              + '・'.join(h[1].get('title') or '' for h in hits[:3]))
@@ -2066,11 +2072,17 @@ def cmd_company(a) -> None:
         if patches:
             save_patches(patches, m, ib)
     summary = render_summary(m, load_inbox())  # 今書いたパッチも重ねて出す
+    try:  # 日次の突き合わせ（P-34・P-46）。作れなくても、そろえは止めない
+        daily = daily_check_lines()
+    except Exception as e:
+        daily = ['## 日次の突き合わせ（P-34・P-46）', '', f'- ⚠ 作れなかった: {e}', '']
+    summary = insert_daily(summary, daily)
     WORK.mkdir(parents=True, exist_ok=True)
     STATE.write_text(json.dumps(state, ensure_ascii=False, indent=1), encoding='utf-8')
     out = COMPANY / 'secretary' / 'anken-app.md'
     out.write_text(summary, encoding='utf-8')
     print('\n'.join(report) or 'そろえる所はありません')
+    print('\n'.join(daily))
     print(f'{out} を作り直しました（{mirror_age_note(m)}）')
 
 
@@ -2145,6 +2157,267 @@ def render_summary(m: dict, ib: dict) -> str:
     return '\n'.join(lines)
 
 
+# ---------- 日次の突き合わせ（P-34・P-46、2026-11-27） ----------
+# 日次を前の日から写して作ると、曜日の誤りが何日も写り、未完了のタスクが黙って消えた（11/19〜11/22）。
+# 暦・前の日次との差・昨日の実績の書き忘れ・台帳の重なりを機械で出し、秘書は「やる／AI に回す／やめる」を付けるだけにする。
+
+WEEKDAY_JP = '月火水木金土日'
+CARRY_SAME = 0.45   # 前の日のタスクと今日の行がこれ以上似ていれば「持ち越した」とみなす
+CARRY_NEAR = 0.3    # 消えた物のうち、これ以上似た行があれば「近い行」として添える
+LEDGER_SAME = 0.22  # 台帳の中身がこれ以上似ていれば「重なっていそう」
+TASK_RE = re.compile(r'^\s*- \[( |x|X)\] (.*)$')
+DAILY_RE = re.compile(r'^\d{4}-\d{2}-\d{2}\.md$')
+
+
+def todos_dir() -> Path:
+    return COMPANY / 'secretary' / 'todos'
+
+
+def jp_day(d: dt.date) -> str:
+    return f'{d.isoformat()}（{WEEKDAY_JP[d.weekday()]}）'
+
+
+def iso_week(d: dt.date) -> str:
+    y, w, _ = d.isocalendar()
+    return f'{y}-W{w:02d}'
+
+
+def bill_day(d: dt.date) -> dt.date:
+    """今日以後で一番近い「月末の 3 日前」"""
+    first_next = (d.replace(day=1) + dt.timedelta(days=32)).replace(day=1)
+    bill = first_next - dt.timedelta(days=4)
+    if bill < d:
+        bill = (first_next + dt.timedelta(days=32)).replace(day=1) - dt.timedelta(days=4)
+    return bill
+
+
+def calendar_lines(d: dt.date) -> list[str]:
+    """今日・週の番号・次の暦の日付（次の月曜＝週次レビュー・月末 3 日前＝請求・次の 1 日＝月の見通し）"""
+    nmon = d + dt.timedelta(days=(7 - d.weekday()) % 7 or 7)
+    first_next = (d.replace(day=1) + dt.timedelta(days=32)).replace(day=1)
+    bill = bill_day(d)
+
+    def left(x):
+        n = (x - d).days
+        return '今日' if n == 0 else f'あと{n}日'
+    w = iso_week(d)
+    return [f'- 今日: **{jp_day(d)}** ・ 週の番号 **{w}**（ISO 週。週次 `reviews/{w}.md` と組織の見直し `org/reviews/{w}.md` で同じ番号）',
+            f'- 次の月曜（週次レビュー・組織と使用量の見直し）: {jp_day(nmon)}（{left(nmon)}・{iso_week(nmon)}）',
+            f'- 月末 3 日前（請求）: {jp_day(bill)}（{left(bill)}）',
+            f'- 次の 1 日（月の見通し）: {jp_day(first_next)}（{left(first_next)}）']
+
+
+def _norm(s: str, drop_paren: bool = False) -> str:
+    if drop_paren:
+        prev = None
+        while prev != s:
+            prev, s = s, re.sub(r'（[^（）]*）|\([^()]*\)', '', s)
+    return re.sub(r'[\s`*_|:：・、。,.\-—→「」『』【】()（）\[\]＋+／/]', '', s).lower()
+
+
+def _bigrams(s: str) -> set:
+    return {s[i:i + 2] for i in range(len(s) - 1)} or ({s} if s else set())
+
+
+def text_sim(a: str, b: str) -> float:
+    """文字の 2 つ組の重なり（かっこの中を入れた形・抜いた形の高い方）。短い方がほぼ入っていれば高め"""
+    best = 0.0
+    for drop in (False, True):
+        A, B = _bigrams(_norm(a, drop)), _bigrams(_norm(b, drop))
+        if not A or not B:
+            continue
+        inter = len(A & B)
+        best = max(best, 2 * inter / (len(A) + len(B)))
+        if min(len(A), len(B)) >= 6:
+            best = max(best, 0.9 * inter / min(len(A), len(B)))
+    return best
+
+
+def task_body(t: str) -> str:
+    return t.split('|')[0].strip()
+
+
+def task_first(t: str) -> str | None:
+    m = re.search(r'初出[:：]\s*(\d{4}-\d{2}-\d{2})', t)
+    return m.group(1) if m else None
+
+
+def read_tasks(path: Path) -> list[tuple[bool, str]]:
+    out = []
+    for line in path.read_text(encoding='utf-8').splitlines():
+        m = TASK_RE.match(line)
+        if m:
+            out.append((m.group(1) != ' ', m.group(2)))
+    return out
+
+
+def dailies() -> list[tuple[dt.date, Path]]:
+    d = todos_dir()
+    if not d.exists():
+        return []
+    out = []
+    for p in d.iterdir():
+        if DAILY_RE.match(p.name):
+            try:
+                out.append((dt.date.fromisoformat(p.stem), p))
+            except ValueError:
+                pass
+    return sorted(out)
+
+
+def first_seen(body: str, before: dt.date, files: list[tuple[dt.date, Path]]) -> dt.date | None:
+    """初出の書いていないタスクは、前の日次をさかのぼって似た行が最初に出た日を探す（続いている間だけ）"""
+    first = None
+    for d, p in reversed([x for x in files if x[0] < before]):
+        if any(text_sim(body, task_body(t)) >= CARRY_SAME for _, t in read_tasks(p)):
+            first = d
+        else:
+            break
+    return first
+
+
+def section_text(path: Path, title: str) -> str | None:
+    """「## <title>」の節の中身（無ければ None）"""
+    lines, on, found = [], False, False
+    for line in path.read_text(encoding='utf-8').splitlines():
+        if line.startswith('## '):
+            if on:
+                break
+            on = line[3:].strip().startswith(title)
+            found = found or on
+            continue
+        if on:
+            lines.append(line)
+    return '\n'.join(lines) if found else None
+
+
+def section_empty(text: str) -> bool:
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s in ('-', '- [ ]') or s.startswith('<!--'):
+            continue
+        if re.fullmatch(r'（[^）]*）|\([^)]*\)', s):   # テンプレの「（翌朝に…）」
+            continue
+        return False
+    return True
+
+
+def carry_check(d: dt.date) -> list[str]:
+    files = dailies()
+    prev = [x for x in files if x[0] < d]
+    if not prev:
+        return ['- 前の日次が見つからない（`secretary/todos/`）']
+    pd, pp = prev[-1]
+    cur_path = todos_dir() / f'{d.isoformat()}.md'
+    has_cur = cur_path.exists()
+    cur = read_tasks(cur_path) if has_cur else []
+    lines = []
+    if has_cur:  # 今日の日次の見出しの日付・曜日（前の日から写した時の誤りの元）
+        m = re.search(r'^# (\d{4}-\d{2}-\d{2})\s*[（(](.)[）)]', cur_path.read_text(encoding='utf-8'), re.M)
+        if m and (m.group(1) != d.isoformat() or m.group(2) != WEEKDAY_JP[d.weekday()]):
+            lines.append(f'- ⚠ 今日の日次の見出しが「{m.group(1)}（{m.group(2)}）」→ 正しくは **{jp_day(d)}**')
+    unfinished = [t for done, t in read_tasks(pp) if not done]
+    gone = []
+    for t in unfinished:
+        body = task_body(t)
+        best, near = 0.0, ''
+        for _, c in cur:
+            s = text_sim(body, task_body(c))
+            if s > best:
+                best, near = s, task_body(c)
+        if has_cur and best >= CARRY_SAME:
+            continue
+        f = task_first(t)
+        try:
+            f = dt.date.fromisoformat(f) if f else None
+        except ValueError:
+            f = None
+        f = f or first_seen(body, pd, files) or pd
+        gone.append((t, (d - f).days, f, near if best >= CARRY_NEAR else ''))
+    if not has_cur:
+        lines.append(f'- 今日の日次はまだ無い → 前の日次（{jp_day(pd)}）の未完了 **{len(gone)} 件**（持ち越しの元。初出を残して写し、3 日越えには「やる／AI に回す／やめる」）')
+    elif gone:
+        lines.append(f'- ⚠ 前の日次（{jp_day(pd)}）にあって今日の日次に無い未完了 **{len(gone)} 件**（黙って消えた持ち越し。終わったなら [x] に、でなければ「やる／AI に回す／やめる」）')
+    else:
+        lines.append(f'- 前の日次（{jp_day(pd)}）の未完了 {len(unfinished)} 件は、どれも今日の日次にある')
+    for t, days, f, near in sorted(gone, key=lambda x: -x[1]):
+        mark = '⚠ 3 日越え ' if days > 3 else ''
+        who = re.search(r'担当[:：]\s*([^|]+)', t)
+        lines.append(f'  - {mark}{task_body(t)}（初出 {f.month}/{f.day}・持ち越し {days} 日{"・" + who.group(1).strip() if who else ""}）'
+                     + (f' ← 近い行「{near[:40]}」' if near else ''))
+    sec = section_text(pp, '枠の実績')
+    if sec is not None and section_empty(sec):
+        rec = next((t for done, t in cur if done and '枠の実績' in t), '')
+        lines.append(f'- ⚠ 実績の書き忘れ: {jp_day(pd)} の「枠の実績」が空'
+                     + (f'（今日の日次に「{task_body(rec)}」とある → 昨日の欄に写す）' if rec else '（オーナーに 1 問だけ聞いて書く）'))
+    return lines
+
+
+def ledger_rows() -> list[tuple[str, str, str]]:
+    """台帳の「開いている物」のうち、見送り・済み・やめた以外の (番号, 中身, 状態)"""
+    p = COMPANY / 'ceo' / 'proposals' / '台帳.md'
+    if not p.exists():
+        return []
+    text = p.read_text(encoding='utf-8')
+    text = text.split('## 開いている物', 1)[-1].split('## 閉じた物', 1)[0]
+    rows = []
+    for line in text.splitlines():
+        if not line.startswith('| P-'):
+            continue
+        c = [x.strip() for x in line.strip().strip('|').split('|')]
+        if len(c) < 5 or re.match(r'(見送り|済み|やめた)', c[4]):
+            continue
+        rows.append((c[0], c[3], c[4]))
+    return rows
+
+
+def ledger_overlaps(rows) -> list[tuple[float, str, str]]:
+    """中身の文字の重なりが大きい組、または中身に相手の番号が出てくる組"""
+    out = []
+    for i, (a, x, _) in enumerate(rows):
+        for b, y, _ in rows[i + 1:]:
+            A, B = _bigrams(_norm(x, True)), _bigrams(_norm(y, True))
+            s = 2 * len(A & B) / (len(A) + len(B)) if A and B else 0.0
+            if s >= LEDGER_SAME or re.search(rf'{re.escape(b)}(?!\d)', x) or re.search(rf'{re.escape(a)}(?!\d)', y):
+                out.append((s, a, b))
+    return sorted(out, reverse=True)
+
+
+def daily_check_lines(d: dt.date | None = None) -> list[str]:
+    d = d or dt.date.fromisoformat(today())
+    lines = ['## 日次の突き合わせ（P-34・P-46。日次を作る・書き直す前に読む）', '', '### 暦', '']
+    lines += calendar_lines(d)
+    lines += ['', '### 持ち越し・実績', '']
+    try:
+        lines += carry_check(d)
+    except Exception as e:
+        lines.append(f'- ⚠ 日次を読めなかった: {e}')
+    lines += ['', '### 台帳で重なっていそうな提案（文字の重なり。同じ物なら 1 つにまとめる）', '']
+    try:
+        rows = {r[0]: r for r in ledger_rows()}
+        ov = ledger_overlaps(list(rows.values()))[:6]
+        lines += [f'- {a} と {b}（{f"文字の重なり {s:.2f}" if s >= LEDGER_SAME else "中身に相手の番号"}）: 「{rows[a][1][:30]}…」／「{rows[b][1][:30]}…」'
+                  for s, a, b in ov] or ['- なし']
+    except Exception as e:
+        lines.append(f'- ⚠ 台帳を読めなかった: {e}')
+    lines.append('')
+    return lines
+
+
+def insert_daily(summary: str, daily: list[str]) -> str:
+    """anken-app.md の前置き（frontmatter・見出し・写しの新しさ）の後、最初の「## 」の前に入れる"""
+    block = '\n'.join(daily)
+    i = summary.find('\n## ')
+    if i < 0:
+        return (summary.rstrip('\n') + '\n\n' if summary.strip() else '') + block
+    return summary[:i + 1] + block + '\n' + summary[i + 1:]
+
+
+def cmd_daily(a) -> None:
+    d = dt.date.fromisoformat(a.date) if a.date else None
+    print('\n'.join(daily_check_lines(d)))
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description='案件管理アプリ ⇔ Claude の連携')
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -2209,6 +2482,7 @@ def main() -> int:
     s = sub.add_parser('export', help='書き出し（アプリの「書き出し」と同じ形の JSON）'); s.add_argument('--out')
     s = sub.add_parser('import', help='読み込み（置き換え。消える案件はゴミ箱へ）'); s.add_argument('file'); s.add_argument('--yes', action='store_true'); s.add_argument('--note')
     s = sub.add_parser('company', help='Claude から同期してから、.company の jobs とそろえ、anken-app.md を作り直す'); s.add_argument('--dry-run', action='store_true'); s.add_argument('--no-sync', action='store_true', help='Claude からの同期をしない')
+    s = sub.add_parser('daily', help='日次の突き合わせだけを出す（暦・黙って消えた持ち越し・実績の書き忘れ・台帳の重なり。P-34・P-46）'); s.add_argument('--date', help='YYYY-MM-DD（無ければ今日）')
     sub.add_parser('sync', help='Claude から同期 1 回分（アプリを開かずに受け箱を取り込み、写しを新しくする。drive-sync.cjs）')
     s = sub.add_parser('deliveries', help='提出フォルダの動画を案件に入れる（--all で古い完了済みも）')
     s.add_argument('--dry-run', action='store_true'); s.add_argument('--all', action='store_true')
@@ -2231,7 +2505,7 @@ def main() -> int:
          'billing': cmd_billing, 'bill': cmd_bill, 'director': cmd_director, 'calendar': cmd_calendar, 'clients': cmd_clients,
          'price': cmd_price, 'extra-item': cmd_extra_item, 'editor': cmd_editor, 'setting': cmd_setting, 'invoice': cmd_invoice,
          'export': cmd_export, 'import': cmd_import,
-         'company': cmd_company, 'sync': cmd_sync, 'deliveries': cmd_deliveries, 'link': cmd_link, 'work': cmd_work}[a.cmd](a)
+         'company': cmd_company, 'daily': cmd_daily, 'sync': cmd_sync, 'deliveries': cmd_deliveries, 'link': cmd_link, 'work': cmd_work}[a.cmd](a)
     except Stop as e:
         print(f'止めました: {e}', file=sys.stderr)
         return 1
