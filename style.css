@@ -964,8 +964,12 @@ button.tiny:disabled { opacity: .3; cursor: default; }
 .delivery-tag { font: inherit; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border); background: transparent; color: var(--text); cursor: pointer; white-space: nowrap; }
 .delivery-tag::before { content: '▶ '; font-size: 9px; opacity: .7; }
 .delivery-tag:hover { background: var(--surface-2); }
-.pfile-tag { font: inherit; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--accent); background: transparent; color: var(--accent); cursor: pointer; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
-.pfile-tag:hover { background: var(--accent-soft); }
+.pfile-line { margin-top: 8px; }
+.pfile-btn { font: inherit; font-size: 14px; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; max-width: 100%;
+  padding: 8px 14px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: var(--surface); cursor: pointer; }
+.pfile-btn:hover { filter: brightness(1.08); }
+.pfile-icon { font-size: 11px; }
+.pfile-name { font-weight: 500; font-size: 12px; opacity: .85; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pfile-row { display: flex; gap: 6px; align-items: center; }
 .pfile-row input { flex: 1; min-width: 0; }
 .delivery-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }

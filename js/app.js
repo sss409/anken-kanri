@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.33.1';
+const APP_VERSION = '0.33.2';
 
 const $ = (id) => document.getElementById(id);
 
@@ -352,11 +352,14 @@ const projectFileOf = (p) => (typeof p.projectFile === 'string' ? p.projectFile.
 const fileNameOf = (path) => path.replace(/^.*[\\/]/, '');
 const canOpenLocal = () => /Windows/.test(navigator.userAgent);
 
+// 一覧の案件名の下に出す、大きめの「開く」ボタン（0.33.2。前はタグの並びの小さな札で見つけにくかった）
 function projectFileTag(p) {
   const path = projectFileOf(p);
   if (!path) return '';
-  return `<button type="button" class="pfile-tag" data-open-file="${esc(path)}"
-    title="${esc(`${path}\n${canOpenLocal() ? '押すと開く' : '押すとパスをコピー'}`)}">${canOpenLocal() ? '開く' : 'パス'} ${esc(fileNameOf(path))}</button>`;
+  const local = canOpenLocal();
+  const verb = !local ? 'パスをコピー' : /\.prproj$/i.test(path) ? 'Premiere で開く' : '開く';
+  return `<div class="pfile-line"><button type="button" class="pfile-btn" data-open-file="${esc(path)}"
+    title="${esc(`${path}\n${local ? '押すと開く' : '押すとパスをコピー'}`)}"><span class="pfile-icon" aria-hidden="true">▶</span>${verb}<span class="pfile-name">${esc(fileNameOf(path))}</span></button></div>`;
 }
 
 function openLocalFile(path) {
@@ -1008,13 +1011,13 @@ function projectRow(p, { mode }) {
           ${mode === 'active' ? stageTag(p) : ''}
           ${mode === 'active' ? progressTag(p) : ''}
           ${requestTag(p)}
-          ${projectFileTag(p)}
           ${deliveryTag(p)}
           ${editorTag(p)}
           ${p.invoicedAt ? `<span class="issued-tag" title="案件別の請求書を発行済み">請求書発行 ${shortDate(p.invoicedAt)}</span>` : ''}
         </div>
         <div class="title">${esc(p.title) || '<span class="muted">（案件名なし）</span>'}</div>
         <div class="sub">${shortDate(p.startDate)} 〜 ${shortDate(p.dueDate)} ・ 請求 ${monthLabel(p.billingMonth)}${p.memo ? ` ・ ${esc(p.memo)}` : ''}</div>
+        ${projectFileTag(p)}
       </div>
       <div class="money">
         <small>${priceFormula(p)}</small>
