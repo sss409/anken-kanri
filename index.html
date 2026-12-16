@@ -619,6 +619,36 @@
         <ol class="link-log" id="link-log"></ol>
       </section>
 
+      <section class="card set-section" id="ai-section">
+        <h3>AI とつなぐ（Claude Code・Codex など）</h3>
+        <p class="set-help">自分の PC の AI から、この案件管理のデータ（同期している Google アカウントの物）を見たり、足したり、直したりできます。案件・請求をふつうの言葉で頼めます（例：「今月の請求をまとめて」「〇〇の納期を 12/28 にして」）。書く前に AI が「何が変わるか」を見せ、OK した時だけ書きます。ほかの人のデータには触れません。</p>
+        <p class="ai-note" id="ai-note" hidden></p>
+        <ol class="ai-steps">
+          <li>PC に <a href="https://nodejs.org/" target="_blank" rel="noopener">Node.js</a>（18 以上）を入れておく</li>
+          <li>下の文を「コピー」して、Claude Code や Codex のチャットに貼って送る。AI が窓口を入れて自分に登録し、Google のログイン画面を開きます
+            <pre class="ai-cmd ai-prompt" id="ai-prompt"></pre>
+            <button type="button" class="ghost small" id="btn-ai-copy">コピー</button>
+          </li>
+          <li>開いた Google の画面で、このアプリと同じアカウントを「許可」する（1 回だけ）</li>
+          <li>AI で新しい会話を始めると、「今月の請求をまとめて」のように頼めます</li>
+        </ol>
+        <details class="ai-more">
+          <summary>コマンドを使えない AI（Claude Desktop のチャットなど）の時</summary>
+          <p class="set-help"><span id="ai-shell-label">PowerShell</span> に下の 1 行を貼って Enter すると、Claude Desktop に登録してログインまで進みます。終わったら Claude Desktop を一度終了して開き直します。</p>
+          <div class="segmented ai-seg" id="ai-os-seg">
+            <button data-ai-os="win">Windows</button>
+            <button data-ai-os="mac">Mac</button>
+          </div>
+          <pre class="ai-cmd" id="ai-cmd"></pre>
+          <button type="button" class="ghost small" id="btn-ai-copy-cmd">コピー</button>
+        </details>
+        <div class="set-row">
+          <div class="set-text">AI からの最近の変更<small id="ai-recent-sub">まだありません</small></div>
+        </div>
+        <ul class="link-log ai-recent" id="ai-recent"></ul>
+        <p class="set-help">やめる時：AI の登録を消し（Claude Code は <code>claude mcp remove -s user anken-kanri</code>、Codex は <code>codex mcp remove anken-kanri</code>）、<a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">Google の許可</a>を取り消します。詳しくは <a href="https://github.com/sss409/anken-kanri/blob/main/docs/AI%E3%81%8B%E3%82%89%E6%93%8D%E4%BD%9C%E3%81%99%E3%82%8B%E8%A8%AD%E5%AE%9A.md" target="_blank" rel="noopener">AI から操作する設定</a></p>
+      </section>
+
       <section class="card set-section">
         <h3>作業の種類</h3>
         <p class="set-help">作業枠タブのボタンに並ぶ種類です。「‹」で前へ動かせます。外しても、今までの記録はそのまま残ります（「休憩」は初めからあります）。</p>
