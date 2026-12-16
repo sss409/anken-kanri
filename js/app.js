@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.33.0';
+const APP_VERSION = '0.33.1';
 
 const $ = (id) => document.getElementById(id);
 
@@ -363,9 +363,18 @@ function openLocalFile(path) {
   path = (path ?? '').trim().replace(/^"(.*)"$/, '$1');
   if (!path) { showToast('プロジェクトファイルのパスが入っていません', null); return; }
   if (!canOpenLocal()) { copyPath(path); return; }
-  // 受け口が登録されていないと何も起きないので、開けなかった時のために言い添える
+  // 受け口が登録されていないと何も起きない。開けばブラウザの窓が後ろに回る（blur）ので、
+  // 6 秒たっても回らなければ、開けなかったと知らせる（0.33.1）
+  let left = false;
+  const onLeave = () => { left = true; };
+  window.addEventListener('blur', onLeave, { once: true });
   location.href = `anken-open:${encodeURIComponent(path)}`;
-  showToast(`${fileNameOf(path)} を開いています（開かない時は docs/プロジェクトファイルを開く設定.md の受け口を PC に入れてください）`, null);
+  showToast(`${fileNameOf(path)} を開いています（ブラウザに「anken-open を開きますか？」と出たら、「常に許可」にチェックして開く）`, null);
+  setTimeout(() => {
+    window.removeEventListener('blur', onLeave);
+    if (left || document.hidden) return;
+    showToast('開けなかったようです。ブラウザで anken-open を許可していないか、この PC に「開く」の受け口が入っていません（見方は docs/プロジェクトファイルを開く設定.md）', null);
+  }, 6000);
 }
 
 async function copyPath(path, what = 'パス') {
