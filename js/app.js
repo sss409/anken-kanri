@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.34.2';
+const APP_VERSION = '0.35.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -270,6 +270,25 @@ async function updateClientIcon(name) {
     }
   }
   return { ok: false, error: lastError?.message ?? '取得できませんでした' };
+}
+
+// YouTube・X のリンクを入れた時：確かめて保存し、アイコンを取り直して知らせる（単価タブと案件の詳細から使う）
+async function saveClientLink(name, key, value) {
+  if (value && !parseSocial(key, value)) {
+    showToast(key === 'youtube'
+      ? 'YouTube のチャンネルのリンク（youtube.com/@… など）を入れてください'
+      : 'X のアカウントのリンク（x.com/… など）を入れてください', null);
+    return false;
+  }
+  const links = { ...(state.settings?.clientLinks ?? {}) };
+  links[name] = { ...(links[name] ?? {}), [key]: value };
+  updateSettings({ clientLinks: links });
+  showToast('アイコンを取得しています…', null);
+  const r = await updateClientIcon(name);
+  showToast(r.cleared ? `「${name}」のアイコンを外しました`
+    : r.ok ? `「${name}」のアイコンを${r.from === 'youtube' ? 'YouTube' : 'X'}から取得しました`
+      : `「${name}」のアイコンを取得できませんでした：${r.error}`, null);
+  return true;
 }
 
 // ---------- ディレクター機能（担当編集者・委託費・純利益） ----------
@@ -1063,6 +1082,18 @@ function projectCard(p) {
     </div>`;
 }
 
+// 案件の詳細のアイコンの設定：YouTube か X のリンクを入れると取る（単価タブの欄と同じ値）
+function clientIconForm(name) {
+  const now = clientIconHtml(name, 'big') || `<span class="client-icon big noimg">${esc([...name][0] ?? '')}</span>`;
+  const field = (key, label, ph) => `<label class="pd-link"><span class="pr-label">${label}</span>
+    <input type="url" inputmode="url" data-detail-link-key="${key}" value="${esc(clientLinks(name)[key] ?? '')}" placeholder="${ph}"></label>`;
+  return `<div class="pd-icon-form" data-icon-client="${esc(name)}">
+    ${now}
+    <div class="pd-icon-fields">${field('youtube', 'YouTube のリンク', 'https://www.youtube.com/@…')}${field('x', 'X のリンク', 'https://x.com/…')}</div>
+  </div>
+  <p class="muted pd-icon-note">「${esc(name)}」の全部の案件で同じアイコンになります（単価タブの欄と同じ）</p>`;
+}
+
 // 案件の詳細（0.34.0）：一覧の行・カードの何も無い所を押すと、全画面で全部の項目を出す
 function detailHtml(p) {
   const active = p.status === 'active';
@@ -1088,7 +1119,7 @@ function detailHtml(p) {
   return {
     head: `
       <div class="tags">
-        <span class="client-chip">${esc(p.client)}</span>
+        ${clientIconHtml(p.client, 'row')}<span class="client-chip">${esc(p.client)}</span>
         <span class="kind-tag ${p.kind}">${KIND_LABEL[p.kind]}</span>
         ${active ? stageTag(p) : '<span class="stage-tag">完了</span>'}
         ${editorTag(p)}
@@ -1123,7 +1154,8 @@ function detailHtml(p) {
       ${sec('外注', outs ? `<ul class="pd-list">${outs}</ul>` : '')}
       ${sec('メモ', p.memo ? text(p.memo) : '')}
       ${sec('依頼メッセージ', p.request ? text(p.request) : '')}
-      ${sec('提出した動画', deliveries ? `<ul class="delivery-list pd-deliveries">${deliveries}</ul>` : '')}`,
+      ${sec('提出した動画', deliveries ? `<ul class="delivery-list pd-deliveries">${deliveries}</ul>` : '')}
+      ${sec('クライアントのアイコン', clientIconForm(p.client))}`,
     foot: `
       ${active ? `<div class="stage-btns">${stageBtn('draft', '初稿')}${stageBtn('revision', '修正')}<button class="btn-done" data-done="${p.id}">完了</button></div>`
     : `<button class="ghost small" data-undone="${p.id}">進行中に戻す</button>`}
@@ -2004,23 +2036,7 @@ function bindPrices() {
     const input = e.target.closest('[data-link-key]');
     if (!input) return;
     const name = input.closest('[data-price-client]').dataset.priceClient;
-    const key = input.dataset.linkKey;
-    const value = input.value.trim();
-    if (value && !parseSocial(key, value)) {
-      showToast(key === 'youtube'
-        ? 'YouTube のチャンネルのリンク（youtube.com/@… など）を入れてください'
-        : 'X のアカウントのリンク（x.com/… など）を入れてください', null);
-      return;
-    }
-    const links = { ...(state.settings?.clientLinks ?? {}) };
-    links[name] = { ...(links[name] ?? {}), [key]: value };
-    updateSettings({ clientLinks: links });
-    showToast('アイコンを取得しています…', null);
-    const r = await updateClientIcon(name);
-    renderPriceList();
-    showToast(r.cleared ? `「${name}」のアイコンを外しました`
-      : r.ok ? `「${name}」のアイコンを${r.from === 'youtube' ? 'YouTube' : 'X'}から取得しました`
-        : `「${name}」のアイコンを取得できませんでした：${r.error}`, null);
+    if (await saveClientLink(name, input.dataset.linkKey, input.value.trim())) renderPriceList();
   });
 
   // 色：選んでいる間は枠の色だけ変え、決めたら保存して全体に反映
@@ -2433,6 +2449,13 @@ function bindGlobal() {
   $('request-view-close').addEventListener('click', () => $('request-view').close());
   $('project-detail-close').addEventListener('click', () => $('project-detail').close());
   $('project-detail').addEventListener('close', () => { state.detailId = null; });
+  // 詳細からアイコンを設定：リンクを入れたら保存して取り直す
+  $('project-detail').addEventListener('change', async (e) => {
+    const input = e.target.closest('[data-detail-link-key]');
+    if (!input) return;
+    const name = input.closest('[data-icon-client]').dataset.iconClient;
+    if (await saveClientLink(name, input.dataset.detailLinkKey, input.value.trim())) { renderDetail(); renderActiveList(); }
+  });
   $('request-view').addEventListener('click', (e) => { if (e.target === $('request-view')) $('request-view').close(); });
   $('request-view-copy').addEventListener('click', async () => {
     try {
