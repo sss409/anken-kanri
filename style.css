@@ -936,9 +936,22 @@ button.tiny:disabled { opacity: .3; cursor: default; }
 .client-icon { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex: none; vertical-align: middle; border: 1px solid var(--border); background: var(--surface-2); }
 .client-icon.small { width: 18px; height: 18px; margin: -2px 4px 0 -4px; border: none; }
 .client-icon.big { width: 32px; height: 32px; }
-/* 案件タブの詳細表示の行：クライアント名の前に出す。クライアント別は見出しに出すので行では隠す */
-.client-icon.row { width: 22px; height: 22px; margin-right: -2px; }
-.client-section .tags .client-icon.row { display: none; }
+/* 案件タブの詳細表示の行：案件名の左に大きく出す。クライアント別は見出しに出すので行では隠す */
+.main.with-icon { display: flex; align-items: center; gap: 12px; }
+.main-text { min-width: 0; flex: 1; }
+.client-icon.row { width: 52px; height: 52px; }
+.client-icon.row.noimg { font-size: 20px; }
+.client-section .client-icon.row { display: none; }
+.client-section .main.with-icon { display: block; }
+/* 案件の詳細：見出しの左とアイコンの設定欄に大きく出す */
+.pd-head-row { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.pd-head-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 6px; }
+.client-icon.pd-icon { width: 64px; height: 64px; }
+.client-icon.pd-icon.noimg { font-size: 22px; }
+@media (max-width: 600px) {
+  .client-icon.row { width: 40px; height: 40px; }
+  .client-icon.pd-icon { width: 48px; height: 48px; }
+}
 .client-icon.noimg {
   display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; border-style: dashed;
   color: hsl(var(--hue) 55% var(--chip-text-l)); background: hsl(var(--hue) 60% var(--chip-l));

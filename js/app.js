@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.35.0';
+const APP_VERSION = '0.35.1';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1023,9 +1023,11 @@ function projectRow(p, { mode }) {
   return `
     <div class="project-row ${state.editingId === p.id ? 'is-editing' : ''}" data-detail="${p.id}" style="${clientStyle(p.client)}">
       ${left}
-      <div class="main">
+      <div class="main with-icon">
+        ${clientIconHtml(p.client, 'row') || `<span class="client-icon row noimg" title="単価タブか案件の詳細で YouTube・X のリンクを入れるとアイコンが出ます">${esc([...p.client][0] ?? '')}</span>`}
+        <div class="main-text">
         <div class="tags">
-          ${clientIconHtml(p.client, 'row')}<span class="client-chip">${esc(p.client)}</span>
+          <span class="client-chip">${esc(p.client)}</span>
           <span class="kind-tag ${p.kind}">${KIND_LABEL[p.kind]}</span>
           ${mode === 'active' ? stageTag(p) : ''}
           ${mode === 'active' ? progressTag(p) : ''}
@@ -1036,6 +1038,7 @@ function projectRow(p, { mode }) {
         </div>
         <div class="title">${esc(p.title) || '<span class="muted">（案件名なし）</span>'}</div>
         <div class="sub">${shortDate(p.startDate)} 〜 ${shortDate(p.dueDate)} ・ 請求 ${monthLabel(p.billingMonth)}${p.memo ? ` ・ ${esc(p.memo)}` : ''}</div>
+        </div>
       </div>
       <div class="money">
         <small>${priceFormula(p)}</small>
@@ -1084,7 +1087,7 @@ function projectCard(p) {
 
 // 案件の詳細のアイコンの設定：YouTube か X のリンクを入れると取る（単価タブの欄と同じ値）
 function clientIconForm(name) {
-  const now = clientIconHtml(name, 'big') || `<span class="client-icon big noimg">${esc([...name][0] ?? '')}</span>`;
+  const now = clientIconHtml(name, 'pd-icon') || `<span class="client-icon pd-icon noimg">${esc([...name][0] ?? '')}</span>`;
   const field = (key, label, ph) => `<label class="pd-link"><span class="pr-label">${label}</span>
     <input type="url" inputmode="url" data-detail-link-key="${key}" value="${esc(clientLinks(name)[key] ?? '')}" placeholder="${ph}"></label>`;
   return `<div class="pd-icon-form" data-icon-client="${esc(name)}">
@@ -1118,13 +1121,18 @@ function detailHtml(p) {
     `<button class="stage-btn ${stage} ${p.stage === stage ? 'on' : ''}" data-stage="${stage}" data-id="${p.id}">${label}</button>`;
   return {
     head: `
-      <div class="tags">
-        ${clientIconHtml(p.client, 'row')}<span class="client-chip">${esc(p.client)}</span>
-        <span class="kind-tag ${p.kind}">${KIND_LABEL[p.kind]}</span>
-        ${active ? stageTag(p) : '<span class="stage-tag">完了</span>'}
-        ${editorTag(p)}
-      </div>
-      <h2 id="project-detail-title" class="pd-title">${esc(p.title) || '<span class="muted">（案件名なし）</span>'}</h2>`,
+      <div class="pd-head-row">
+        ${clientIconHtml(p.client, 'pd-icon')}
+        <div class="pd-head-text">
+          <div class="tags">
+            <span class="client-chip">${esc(p.client)}</span>
+            <span class="kind-tag ${p.kind}">${KIND_LABEL[p.kind]}</span>
+            ${active ? stageTag(p) : '<span class="stage-tag">完了</span>'}
+            ${editorTag(p)}
+          </div>
+          <h2 id="project-detail-title" class="pd-title">${esc(p.title) || '<span class="muted">（案件名なし）</span>'}</h2>
+        </div>
+      </div>`,
     body: `
       <div class="pd-top">
         <div class="pd-due ${active ? dueBadge(p).cls : 'done'}">
