@@ -936,6 +936,9 @@ button.tiny:disabled { opacity: .3; cursor: default; }
 .client-icon { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex: none; vertical-align: middle; border: 1px solid var(--border); background: var(--surface-2); }
 .client-icon.small { width: 18px; height: 18px; margin: -2px 4px 0 -4px; border: none; }
 .client-icon.big { width: 32px; height: 32px; }
+/* 案件タブの詳細表示の行：クライアント名の前に出す。クライアント別は見出しに出すので行では隠す */
+.client-icon.row { width: 22px; height: 22px; margin-right: -2px; }
+.client-section .tags .client-icon.row { display: none; }
 .client-icon.noimg {
   display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; border-style: dashed;
   color: hsl(var(--hue) 55% var(--chip-text-l)); background: hsl(var(--hue) 60% var(--chip-l));

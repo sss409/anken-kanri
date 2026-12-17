@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.34.1';
+const APP_VERSION = '0.34.2';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1006,7 +1006,7 @@ function projectRow(p, { mode }) {
       ${left}
       <div class="main">
         <div class="tags">
-          <span class="client-chip">${esc(p.client)}</span>
+          ${clientIconHtml(p.client, 'row')}<span class="client-chip">${esc(p.client)}</span>
           <span class="kind-tag ${p.kind}">${KIND_LABEL[p.kind]}</span>
           ${mode === 'active' ? stageTag(p) : ''}
           ${mode === 'active' ? progressTag(p) : ''}
