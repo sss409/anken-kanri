@@ -89,7 +89,7 @@ Python 3.10 以上、標準ライブラリだけ。`python "E:\個人フォル�
 | 完了済みタブ | 「戻す」 | `undone <案件>` |
 | 単価タブ | クライアントの単価（ショート・ロング 1本・ロング 1分）・担当編集者・委託単価 | `price <クライアント> [--short] [--long] [--long-min] [--editor] [--fee-short] [--fee-long] [--fee-long-min]`（`なし` で空に。引数なしで一覧） |
 | 単価タブ | 請求の決め方（何月分にするか）・案件名の「○月」 | `price <クライアント> --billing-by due\|draft\|done\|start --title-month on\|off`（未請求の案件の請求月もそろう。アプリが 0.37.0 以降の時だけ） |
-| 単価タブ | 色・元の色 | `price <クライアント> --color 0〜359\|なし` |
+| 単価タブ | 色・元の色 | `price <クライアント> --color #rrggbb\|0〜359\|なし`（#rrggbb は 0.44.0〜） |
 | 単価タブ | 並び（↑↓） | `price <クライアント> --move up\|down\|top\|bottom\|番号` |
 | 単価タブ | YouTube・X のリンク（アイコンを取る） | `price <クライアント> --youtube URL --x URL`（アイコンはアプリが取り込んだ時に取り直す） |
 | 単価タブ | クライアントを追加・単価の設定を消す（✕） | `price <名前> --add`・`price <クライアント> --clear`（案件は残る） |

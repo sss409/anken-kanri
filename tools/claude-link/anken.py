@@ -484,7 +484,7 @@ def version_label(name: str) -> str:
 
 
 def stem_label(name: str) -> str:
-    """フォルダ名で合った動画（サンプル客Aの「カット.mp4」など）は、ファイル名そのものを稿の名前にする"""
+    """フォルダ名で合った動画（「カット.mp4」など）は、ファイル名そのものを稿の名前にする"""
     return re.sub(r'\.[^.]+$', '', name).strip() or '提出'
 
 
@@ -669,6 +669,7 @@ def cmd_publish(a) -> None:
 
 
 VIDEOS_APP = (0, 43, 0)
+HEX_COLOR_APP = (0, 44, 0)  # クライアントの色を #rrggbb で持つ
 
 
 def cmd_videos(a) -> None:
@@ -1503,6 +1504,20 @@ def social_ok(kind: str, raw: str) -> bool:
     return host in ('x.com', 'twitter.com') and bool(parts) and parts[0] not in ('home', 'i', 'intent', 'search', 'explore', 'hashtag', 'share')
 
 
+def client_color(text: str, m: dict):
+    """--color の値：#rrggbb はその色のまま（アプリ 0.44.0〜）、数は色相、「なし」は元の色"""
+    s = text.strip().lower()
+    if s in ('なし', '元の色', ''):
+        return DEL
+    if re.fullmatch(r'#[0-9a-f]{6}', s):
+        if app_version(m) < HEX_COLOR_APP:
+            raise Stop(f'#rrggbb の色はアプリ v{".".join(map(str, HEX_COLOR_APP))} 以降が取り込みます。写しは v{m.get("appVersion") or "?"} が書いたもの')
+        return s
+    if not s.isdecimal():
+        raise Stop('--color は #rrggbb（例 #1a2b3c）、色相 0〜359、「なし」のどれかです')
+    return int(s) % 360
+
+
 def cmd_price(a) -> None:
     m, ib = load_mirror(), load_inbox()
     v = view(m, ib)
@@ -1529,7 +1544,7 @@ def cmd_price(a) -> None:
         if a.clear:
             changes = [(['clientPrices', name], DEL)]
         if a.color is not None:
-            changes.append((['clientColors', name], DEL if a.color.strip() in ('なし', '元の色', '') else int(a.color) % 360))
+            changes.append((['clientColors', name], client_color(a.color, m)))
         for kind in ('youtube', 'x'):
             val = getattr(a, kind)
             if val is not None:
@@ -2818,7 +2833,7 @@ def main() -> int:
     s = sub.add_parser('price', help='単価タブ（クライアントの単価・担当・委託単価・色・並び・リンク）'); s.add_argument('client', nargs='?')
     for o in PRICE_KEYS:
         s.add_argument(f'--{o.replace("_", "-")}', dest=o)
-    s.add_argument('--color', help='色相 0〜359、「なし」で元の色'); s.add_argument('--move', help='up・down・top・bottom・何番目')
+    s.add_argument('--color', help='#rrggbb（例 #1a2b3c）か色相 0〜359、「なし」で元の色'); s.add_argument('--move', help='up・down・top・bottom・何番目')
     s.add_argument('--youtube'); s.add_argument('--x'); s.add_argument('--add', action='store_true', help='クライアントを一覧に足すだけ')
     s.add_argument('--billing-by', choices=list(bl.BILLING_BY), help='請求の「何月分」の決め方：due 納期・draft 初稿を出した・done 完了した・start 着手した 月')
     s.add_argument('--title-month', choices=['on', 'off'], help='案件名に「○月」があればその月にする')

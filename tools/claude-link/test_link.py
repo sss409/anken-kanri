@@ -307,6 +307,21 @@ def main():
     app()
     check('並びを変える', appdata()['settings']['clientOrder'][0] == 'サンプル客B', appdata()['settings'].get('clientOrder'))
 
+    # クライアントの色：#rrggbb はそのままの色、「なし」で元の色
+    rc, out = claude('price', 'サンプル客A', '--color', '#1A2B3C')
+    app()
+    check('色を #rrggbb のまま入れる', rc == 0 and appdata()['settings']['clientColors'].get('サンプル客A') == '#1a2b3c', out)
+    for bad in ('#12', '-5', 'あか'):
+        rc, out = claude('price', 'サンプル客A', '--color', bad)
+        check(f'変な色（{bad}）は止める', rc == 1 and '--color' in out, out)
+    claude('price', 'サンプル客A', '--color', 'なし')
+    app()
+    check('色を元に戻す', 'サンプル客A' not in appdata()['settings']['clientColors'], appdata()['settings']['clientColors'])
+    os.environ['FAKE_APP_VERSION'] = '0.43.0'; app(); del os.environ['FAKE_APP_VERSION']
+    rc, out = claude('price', 'サンプル客A', '--color', '#1a2b3c')
+    check('アプリが 0.44.0 より前なら #rrggbb の色を書かない', rc == 1 and '0.44.0' in out, out)
+    app()
+
     # 請求書（CSV・HTML）→ 発行済み・控え
     outdir = tmp / 'invoices'
     rc, out = claude('invoice', '2026-11', 'サンプル客A', '--no', '1', '--csv', '--html', '--out', str(outdir))

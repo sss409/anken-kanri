@@ -49,7 +49,7 @@ MCP の登録を読み直さなくても、コマンド 1 つで道具を使え�
 ```powershell
 node server.cjs tools
 node server.cjs call anken_list status=all
-node server.cjs call anken_show project=サンプル客B
+node server.cjs call anken_show project=サンプル客A
 node server.cjs call anken_update project=aaaa changes.dueDate=2026-12-28 changes.count=4
 node server.cjs call anken_update confirm=1a2b3c
 ```
@@ -121,9 +121,9 @@ node C:\tools\anken-kanri\tools\anken-mcp\server.cjs login
 ### 4. 使う
 AI にふつうの言葉で頼みます。例:
 - 「今月の請求をまとめて」
-- 「サンプル客Bのタルコフの案件、納期を 12/28 にして」
-- 「サンプル客Bのショート 2 本、単価 6000 円、納期 1/10 で足して」
-- 「サンプル客Cの 12 月分を完了にして」
+- 「サンプル客A のゲームの案件、納期を 12/28 にして」
+- 「サンプル客B のショート 2 本、単価 6000 円、納期 1/10 で足して」
+- 「サンプル客C の 12 月分を完了にして」
 
 書き込みの時は AI が下見を見せて了承を聞いてくるので、内容を確かめて OK してください。
 

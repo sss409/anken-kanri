@@ -86,6 +86,16 @@ function clientHue(name) {
   return (h * 137) % 360;
 }
 
+// 選んだ色（#rrggbb）の上に載せる文字の色。白と黒のうち、はっきり読める方
+function textOn(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000000' : '#ffffff';
+}
+
+// クライアントの色 → style。#rrggbb は選んだ色のまま（0.44.0）、数は色相だけ（0.43.0 までに選んだ色と、名前から作る色）
+const isHexColor = (c) => /^#[0-9a-f]{6}$/i.test(c);
+const colorStyle = (c) => (isHexColor(c) ? `--pick:${c};--pick-text:${textOn(c)}` : `--hue:${Number(c) || 0}`);
+
 const newId = () =>
   (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 

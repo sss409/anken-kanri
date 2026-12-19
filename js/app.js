@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.43.0';
+const APP_VERSION = '0.44.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -184,14 +184,14 @@ async function refreshQueuedIcons() {
       : r.ok ? `「${name}」のアイコンを${r.from === 'youtube' ? 'YouTube' : 'X'}から取り直しました`
         : `「${name}」のアイコンを取り直せませんでした：${r.error}`);
   }
-  if (state.tab === 'prices') renderPriceList();
+  if (state.tab === 'prices') refreshPriceList();
 }
 
 const byId = (id) => state.projects.find((p) => p.id === id);
 const clientNames = () => [...new Set(state.projects.map((p) => p.client))].sort(compareClients);
 // 色は単価タブで変えられる（決めていなければ名前から作る色）
-const clientHueOf = (name) => state.settings?.clientColors?.[name] ?? clientHue(name);
-const clientStyle = (name) => `--hue:${clientHueOf(name)}`;
+const clientColorOf = (name) => state.settings?.clientColors?.[name] ?? clientHue(name);
+const clientStyle = (name) => colorStyle(clientColorOf(name));
 // 並びは単価タブで変えられる（決めていなければ名前順）
 function compareClients(a, b) {
   const order = state.settings?.clientOrder ?? [];
@@ -1977,11 +1977,11 @@ function setClientPrice(client, patch) {
   updateSettings({ clientPrices: all });
 }
 
-// クライアントの色（色相 0〜359）。null で名前から作る色に戻す
-function setClientColor(client, hue) {
+// クライアントの色（#rrggbb）。null で名前から作る色に戻す
+function setClientColor(client, color) {
   const colors = { ...(state.settings?.clientColors ?? {}) };
-  if (hue == null) delete colors[client];
-  else colors[client] = hue;
+  if (color == null) delete colors[client];
+  else colors[client] = color;
   updateSettings({ clientColors: colors });
 }
 
@@ -1995,7 +1995,7 @@ function moveClient(client, delta) {
   updateSettings({ clientOrder: list });
 }
 
-// 色相 ⇔ 色の欄（#rrggbb）。画面の明るさに合わせるので色相だけを使う
+// 色相 → 色の欄（#rrggbb）
 function hueToHex(h) {
   const f = (n) => {
     const k = (n + h / 30) % 12;
@@ -2003,14 +2003,6 @@ function hueToHex(h) {
     return Math.round(c * 255).toString(16).padStart(2, '0');
   };
   return `#${f(0)}${f(8)}${f(4)}`;
-}
-function hexToHue(hex) {
-  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
-  const max = Math.max(r, g, b);
-  const d = max - Math.min(r, g, b);
-  if (!d) return 0;
-  const h = max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
-  return Math.round((h * 60 + 360) % 360);
 }
 
 // 一覧に出すクライアント：単価を決めてあるもの＋案件のあるもの（名前順）
@@ -2075,13 +2067,14 @@ function renderPriceList() {
     const count = state.projects.filter((p) => p.client === name).length;
     const hasAny = ['short', 'long', 'longMin', 'editor', 'feeShort', 'feeLong', 'feeLongMin'].some((k) => cp[k] != null && cp[k] !== '');
     const customColor = state.settings?.clientColors?.[name] != null;
+    const color = clientColorOf(name);
     return `
       <div class="price-row" data-price-client="${esc(name)}" style="${clientStyle(name)}">
         <div class="pr-name">
           <span class="pr-title">${clientIconHtml(name) || `<span class="client-icon noimg" title="YouTube か X のリンクを入れるとアイコンが出ます">${esc([...name][0] ?? '')}</span>`}<span class="client-chip">${esc(name)}</span></span>
           <small class="muted">${count ? `案件 ${count}件` : '案件なし'}</small>
           <div class="pr-tools">
-            <label class="color-pick" title="色を変える"><input type="color" data-client-color value="${hueToHex(clientHueOf(name))}" aria-label="${esc(name)}の色"></label>
+            <label class="color-pick" title="色を変える"><input type="color" data-client-color value="${isHexColor(color) ? color : hueToHex(color)}" aria-label="${esc(name)}の色"></label>
             ${customColor ? '<button type="button" class="ghost tiny" data-color-reset title="元の色に戻す">元の色</button>' : ''}
             <button type="button" class="ghost tiny" data-move="-1" ${i === 0 ? 'disabled' : ''} aria-label="上へ" title="上へ">↑</button>
             <button type="button" class="ghost tiny" data-move="1" ${i === names.length - 1 ? 'disabled' : ''} aria-label="下へ" title="下へ">↓</button>
@@ -2111,9 +2104,17 @@ function renderPriceList() {
   }).join('') : '<p class="empty">まだクライアントがありません。下の欄から追加してください。</p>';
 }
 
+// 同期などで後から描き直す時：色や単価を選んでいる・入れている途中なら、終わるまで待つ（途中で描くと欄が作り直されて、選んだ物が消える）
+let priceListWaiting = false;
+function refreshPriceList() {
+  const el = document.activeElement;
+  priceListWaiting = $('price-list').contains(el) && el.matches('input, select');
+  if (!priceListWaiting) renderPriceList();
+}
+
 // 単価タブ：クライアントの単価と追加料金の項目
 function renderPricesTab() {
-  renderPriceList();
+  refreshPriceList();
   renderExtraItems();
 }
 
@@ -2175,16 +2176,22 @@ function bindPrices() {
     if (await saveClientLink(name, input.dataset.linkKey, input.value.trim())) renderPriceList();
   });
 
-  // 色：選んでいる間は枠の色だけ変え、決めたら保存して全体に反映
+  // 待たせた描き直しは、欄を離れてから（すぐ描くと、次に押したボタンが消えて効かない）
+  $('price-list').addEventListener('focusout', () => setTimeout(() => {
+    if (priceListWaiting && state.tab === 'prices') refreshPriceList();
+  }, 300));
+
+  // 色：選んでいる間はその行の色だけ変え、決めたら保存して全体に反映
+  $('price-list').addEventListener('click', (e) => e.target.closest('[data-client-color]')?.focus()); // 押しても焦点が入らないブラウザのため
   $('price-list').addEventListener('input', (e) => {
     const c = e.target.closest('[data-client-color]');
-    if (c) c.closest('[data-price-client]').style.setProperty('--hue', hexToHue(c.value));
+    if (c) c.closest('[data-price-client]').style.cssText = colorStyle(c.value);
   });
   $('price-list').addEventListener('change', (e) => {
     const c = e.target.closest('[data-client-color]');
     if (!c) return;
     const client = c.closest('[data-price-client]').dataset.priceClient;
-    setClientColor(client, hexToHue(c.value));
+    setClientColor(client, c.value);
     renderPriceList();
     showToast(`「${client}」の色を変えました`, null);
   });
