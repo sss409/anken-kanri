@@ -1,13 +1,13 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.36.0';
+const APP_VERSION = '0.37.0';
 
 const $ = (id) => document.getElementById(id);
 
 const state = {
   projects: [],
-  invoices: new Map(), // "YYYY-MM|クライアント" → { invoicedAt, paidAt }
+  invoices: new Map(), // "YYYY-MM|クライアント"（追加の請求書は後ろに |2）→ { invoicedAt, paidAt, projectIds }
   deleted: new Map(),  // 削除した案件 id → { id, deletedAt }
   quotes: new Map(),   // 見積書 id → { id, client, items, status, … }（quote.js・0.29.0）
   worklogs: new Map(), // 作業枠の記録 id → { id, date, kind, projectId, isBreak, memo, startAt, endAt, … }（work.js）
@@ -42,6 +42,8 @@ const nowIso = () => new Date().toISOString();
 async function upsert(p) {
   const now = nowIso();
   const old = state.projects.find((x) => x.id === p.id);
+  // 請求月を、クライアントごとの決め方に合わせる（手で決めた物・請求書に入れた物は動かさない。billing.js）
+  p = withAutoBilling(p, old, state.settings, billedProjectIds(state.projects, state.invoices.values()));
   // 新しく作った案件には付けない（作った時刻＝updatedAt で足りる）。すでにある案件の、変わった項目だけ
   const fieldAt = { ...(old?.fieldAt ?? {}) };
   const skip = new Set(['id', 'createdAt', 'updatedAt', 'changedBy', 'fieldAt']);
@@ -694,6 +696,7 @@ function resetForm({ keepClient = false } = {}) {
   $('project-form').classList.remove('editing');
   form.priceTouched = false;
   form.billingTouched = false;
+  form.billingLocked = false;
   form.feeTouched = false;
   renderDeliveries(null);
   $('f-price-src').textContent = '';
@@ -714,6 +717,7 @@ function resetForm({ keepClient = false } = {}) {
   }
   renderExtras();
   renderOutsources();
+  syncBilling();
 }
 
 function startEdit(id) {
@@ -748,7 +752,9 @@ function startEdit(id) {
   $('f-fee').value = p.feeUnit ?? '';
   form.priceTouched = true;
   form.feeTouched = true;
-  form.billingTouched = p.billingMonth !== monthOf(p.dueDate);
+  form.billingTouched = isBillingManual(p);
+  form.billingLocked = billedProjectIds(state.projects, state.invoices.values()).has(p.id);
+  syncBilling();
   updateAmount();
   // 編集はいまのタブの上に入力画面を開く（閉じたら元のタブに戻る）
   openSheet();
@@ -848,6 +854,7 @@ function readForm() {
   if (!v.startDate || !v.dueDate) return { error: '着手日と納期を入れてください' };
   if (v.dueDate < v.startDate) return { error: '納期が着手日より前になっています' };
   if (!v.billingMonth) return { error: '請求月を入れてください' };
+  if (!form.billingLocked || form.billingTouched) v.billingManual = form.billingTouched;
   // ディレクター機能がオフの間は、担当編集者・委託単価に触らない（入っている値はそのまま残す）
   if (isDirector()) {
     v.editor = $('f-editor').value.trim();
@@ -863,6 +870,23 @@ function readForm() {
     }
   }
   return { value: v };
+}
+
+// 請求月の欄：手で変えていなければクライアントの決め方どおりの月を入れ、そばに決め方を書く
+function syncBilling() {
+  const client = $('f-client').value.trim();
+  const rule = billingRuleOf(state.settings, client);
+  const auto = $('f-due').value ? autoBilling({
+    ...(byId(state.editingId) ?? {}), client, title: $('f-title').value.trim(), startDate: $('f-start').value, dueDate: $('f-due').value,
+  }, state.settings) : null;
+  const manual = form.billingTouched;
+  if (!manual && !form.billingLocked && auto) $('f-billing').value = auto.month;
+  let hint;
+  if (form.billingLocked) hint = '（もう請求書に入っています。月を変えると、その請求書から外れて未請求に戻ります）';
+  else if (manual) hint = '（手で決めた月）';
+  else hint = `（${client ? `${client}は` : ''}「${billingRuleText(rule)}」で自動${auto?.provisional ? '。まだ日付が無いので、今は納期の月' : ''}）`;
+  $('f-billing-hint').textContent = hint;
+  $('f-billing-auto').hidden = !manual;
 }
 
 // 「追加」は一覧に戻る。「続けて追加」は入力画面のまま、クライアントなどを残して次の案件を入れる
@@ -940,9 +964,13 @@ function bindForm() {
   $('f-editor').addEventListener('input', renderPickChips);
   $('f-count').addEventListener('input', updateAmount);
   $('f-due').addEventListener('change', () => {
-    if (!form.billingTouched && $('f-due').value) $('f-billing').value = monthOf($('f-due').value);
+    syncBilling();
   });
-  $('f-billing').addEventListener('input', () => { form.billingTouched = true; });
+  $('f-start').addEventListener('change', syncBilling);
+  $('f-title').addEventListener('input', syncBilling);
+  $('f-client').addEventListener('input', syncBilling);
+  $('f-billing').addEventListener('input', () => { form.billingTouched = true; syncBilling(); });
+  $('f-billing-auto').addEventListener('click', () => { form.billingTouched = false; form.billingLocked = false; syncBilling(); });
   $('btn-sheet-close').addEventListener('click', cancelForm);
   $('btn-add-more').addEventListener('click', (e) => onSubmit(e, { more: true }));
   // 納期をワンタップで（着手日から数える。月末は着手日の月の末日）
@@ -1149,7 +1177,8 @@ function detailHtml(p) {
       <section class="pd-sec"><h3>日付・お金</h3><dl class="pd-grid">
         ${item('着手日', shortDate(p.startDate))}
         ${item('納期', shortDate(p.dueDate))}
-        ${item('請求月', monthLabel(p.billingMonth))}
+        ${item('請求月', `${monthLabel(p.billingMonth)} <span class="muted">（${isBillingManual(p) ? '手で決めた月' : billingRuleText(billingRuleOf(state.settings, p.client))}）</span>`)}
+        ${item('請求', billTag(billOfProject(p)))}
         ${item('カット済み', p.cutAt ? shortDate(p.cutAt) : '')}
         ${item('初稿提出', p.draftAt ? shortDate(p.draftAt) : '')}
         ${item('修正の依頼', p.revisionAt ? shortDate(p.revisionAt) : '')}
@@ -1440,61 +1469,83 @@ function renderDoneList() {
 
 // ---------- 請求書・振込の状態 ----------
 
-const invKey = (month, client) => `${month}|${client}`;
+// 請求書 1 枚ずつの並び（中身の決まりは billing.js）
+const billsFor = (month, client) => billsOf(state.projects, state.invoices.values(), month, client);
 
-function invoiceOf(month, client) {
-  return state.invoices.get(invKey(month, client)) ?? { key: invKey(month, client), month, client, invoicedAt: null, paidAt: null };
+function invoiceOf(key) {
+  return state.invoices.get(key) ?? blankInvoice(key);
 }
 
-// 押すたびに 済 ⇔ 未 を切り替える（済にした日を記録）
-async function toggleInvoice(month, client, field) {
-  const r = { ...invoiceOf(month, client) };
-  r[field] = r[field] ? null : todayStr();
-  r.updatedAt = nowIso();
+// 請求の記録を書き換える（発行・入金が付いた時に、入れた動画も残す）
+async function patchInvoice(key, patch) {
+  const { month, client } = parseBillKey(key);
+  const open = openProjects(state.projects, state.invoices.values(), month, client);
+  const r = { ...withInvoicePatch(invoiceOf(key), patch, open, state.settings), updatedAt: nowIso() };
   state.invoices.set(r.key, r);
   await saveInvoice(r);
   renderAll();
   scheduleSync();
+  return r;
 }
 
-// その月のそのクライアントの案件に、全部「案件別の請求書」を出し終えているか
-function issuedByProjects(month, client) {
-  const ps = state.projects.filter((p) => p.billingMonth === month && p.client === client);
-  return ps.length > 0 && ps.every((p) => p.invoicedAt);
+// 押すたびに 済 ⇔ 未 を切り替える（済にした日を記録）
+async function toggleInvoice(key, field) {
+  const cur = invoiceOf(key);
+  const { month, client } = parseBillKey(key);
+  const open = isActiveInvoice(cur) ? [] : openProjects(state.projects, state.invoices.values(), month, client);
+  const r = await patchInvoice(key, { [field]: cur[field] ? null : todayStr() });
+  // 未完了の動画は入れずに残すので、そのことを伝える
+  const rest = open.length - (r.projectIds?.length ?? 0);
+  if (open.length && rest > 0) showToast(`${r.projectIds.length}本を「${field === 'paidAt' ? '入金済' : '発行済'}」にしました。まだ終わっていない ${rest}本は未請求のままです`, null);
 }
 
-function statusButtons(month, client) {
-  const r = invoiceOf(month, client);
+// 案件別の請求書の入金（案件の paidAt に残す）
+async function toggleProjectPaid(id) {
+  const p = byId(id);
+  if (p) await upsert({ ...p, paidAt: p.paidAt ? null : todayStr() });
+}
+
+// 請求書 1 枚分のボタン（作成・見る／発行／入金）
+function billButtons(b) {
+  const single = b.type === 'project';
+  const snap = single ? projectSnapshot(b.projects[0]) : monthSnapshot(b.key);
   const btn = (field, onLabel, offLabel) => {
-    const on = !!r[field];
-    return `<button class="status-btn ${field} ${on ? 'on' : ''}" data-inv="${field}" data-month="${month}" data-client="${esc(client)}"
-      title="${on ? 'クリックで未に戻す' : 'クリックで済にする'}">${on ? `${onLabel} <small>${shortDate(r[field])}</small>` : offLabel}</button>`;
+    const on = !!b[field];
+    const target = single ? `data-project-paid="${esc(b.projectId)}"` : `data-inv="${field}" data-key="${esc(b.key)}"`;
+    return `<button class="status-btn ${field} ${on ? 'on' : ''}" ${target}
+      title="${on ? 'クリックで未に戻す' : 'クリックで済にする'}">${on ? `${onLabel} <small>${shortDate(b[field])}</small>` : offLabel}</button>`;
   };
-  // 案件別の請求書を全部出し終えた月は、まとめての請求書がなくても「発行済（案件別）」と出す（押せない）
-  let issued = btn('invoicedAt', '発行済', '請求書 未発行');
-  if (!r.invoicedAt && issuedByProjects(month, client)) {
-    const last = state.projects.filter((p) => p.billingMonth === month && p.client === client)
-      .map((p) => p.invoicedAt).sort().at(-1);
-    issued = `<button class="status-btn invoicedAt on" disabled title="案件ごとに請求書を発行済み">発行済（案件別） <small>${shortDate(last)}</small></button>`;
-  }
-  return `<button class="status-btn make-invoice" data-make-invoice="1" data-month="${month}" data-client="${esc(client)}"
-      title="${monthSnapshot(month, client) ? '発行した請求書を見る' : 'この月のこのクライアントの案件をまとめた請求書を作る（月末請求用）'}">${monthSnapshot(month, client) ? '請求書を見る' : '請求書を作成'}</button>`
-    + issued + btn('paidAt', '入金済', '振込 未確認');
+  // 案件別の請求書は発行した時に済になる（ここでは押せない）
+  const issued = single && b.invoicedAt
+    ? `<button class="status-btn invoicedAt on" disabled title="案件別に請求書を発行済み">発行済（案件別） <small>${shortDate(b.invoicedAt)}</small></button>`
+    : single ? '' : btn('invoicedAt', '発行済', '請求書 未発行');
+  const make = `<button class="status-btn make-invoice" ${single ? `data-project-invoice="${esc(b.projectId)}"` : `data-make-invoice="${esc(b.key)}"`}
+      title="${snap ? '発行した請求書を見る' : 'この月のこのクライアントの案件をまとめた請求書を作る（月末請求用）'}">${snap ? '請求書を見る' : '請求書を作成'}</button>`;
+  return `<div class="status-pair">${make}${issued}${btn('paidAt', '入金済', '振込 未確認')}</div>`;
 }
 
-// 今月までで入金が済んでいない請求（クライアント × 請求月）
+const billTotal = (b) => b.projects.reduce((s, p) => s + amountOf(p), 0);
+const billStateOf = (b) => (b.paidAt ? 'paid' : b.invoicedAt ? 'wait' : 'none');
+const BILL_STATE_LABEL = { none: '未請求', wait: '入金待ち', paid: '入金済' };
+const billTag = (b) => `<span class="bill-state ${billStateOf(b)}">${BILL_STATE_LABEL[billStateOf(b)]}</span>`;
+const billOfProject = (p) => billsFor(p.billingMonth, p.client).find((b) => b.projects.some((x) => x.id === p.id));
+
+// クライアント 1 行分：請求書が 1 枚ならボタンだけ、2 枚以上なら 1 枚ずつ本数と金額を付けて並べる
+function statusButtons(month, client) {
+  const bills = billsFor(month, client);
+  if (bills.length === 1) return billButtons(bills[0]);
+  return `<div class="bill-slips">${bills.map((b) => `
+    <div class="bill-slip"><div class="bill-slip-head">${billTag(b)}<span>${b.projects.length}件</span><b>${yen(billTotal(b))}</b></div>${billButtons(b)}</div>`).join('')}</div>`;
+}
+
+// 今月までで入金が済んでいない請求書（1 枚ずつ）
 function openBills() {
   const cur = monthOf(todayStr());
   const months = [...new Set(state.projects.map((p) => p.billingMonth))].filter((m) => m <= cur).sort();
-  const list = [];
-  for (const m of months) {
-    for (const r of billingRows(m)) {
-      const inv = invoiceOf(m, r.client);
-      const invoiced = !!inv.invoicedAt || issuedByProjects(m, r.client);
-      if (!inv.paidAt) list.push({ month: m, client: r.client, total: r.total, pending: r.pending, invoiced });
-    }
-  }
-  return list;
+  return months.flatMap((m) => billingRows(m).flatMap((r) => billsFor(m, r.client).filter((b) => !b.paidAt).map((bill) => ({
+    bill, month: m, client: r.client, total: billTotal(bill), count: bill.projects.length,
+    pending: bill.projects.filter((p) => p.status !== 'done').length, invoiced: !!bill.invoicedAt,
+  }))));
 }
 
 // ---------- 請求 ----------
@@ -1746,7 +1797,7 @@ function renderBilling() {
               <td class="num" data-label="ショート">${cell(r.short)}</td>
               <td class="num" data-label="ロング">${cell(r.long)}</td>
               <td class="num total" data-label="請求額">${yen(r.total)}</td>
-              <td class="status-col"><div class="status-pair">${statusButtons(state.billMonth, r.client)}</div></td>
+              <td class="status-col">${statusButtons(state.billMonth, r.client)}</td>
             </tr>`).join('')}
         </tbody>
         <tfoot><tr>
@@ -1767,6 +1818,7 @@ function renderBilling() {
             <li>
               <span class="kind-tag ${p.kind}">${KIND_LABEL[p.kind]}</span>
               <span class="grow">${esc(p.title) || '<span class="muted">（案件名なし）</span>'}</span>
+              ${billTag(billOfProject(p))}
               ${editorTag(p)}
               <span class="muted">${p.status === 'done' ? '完了' : `納期 ${shortDate(p.dueDate)}`}</span>
               <span class="num">${priceFormula(p)}${extrasOf(p).length ? ` ＋ 追加 ${yen(extrasAmountOf(p))}` : ''} = <b>${yen(amountOf(p))}</b></span>
@@ -1778,7 +1830,7 @@ function renderBilling() {
 }
 
 function paidSummary(month, rows) {
-  const paid = rows.filter((r) => invoiceOf(month, r.client).paidAt).reduce((s, r) => s + r.total, 0);
+  const paid = rows.flatMap((r) => billsFor(month, r.client)).filter((b) => b.paidAt).reduce((s, b) => s + billTotal(b), 0);
   return `入金済 ${yen(paid)} / ${yen(rows.reduce((s, r) => s + r.total, 0))}`;
 }
 
@@ -1797,7 +1849,7 @@ function openBillsHtml() {
               <td><span class="client-chip">${esc(b.client)}</span>${b.pending ? `<span class="pending">未完了 ${b.pending}件</span>` : ''}</td>
               <td><span class="bill-state ${b.invoiced ? 'wait' : 'none'}">${b.invoiced ? '入金待ち' : '未請求'}</span></td>
               <td class="num total">${yen(b.total)}</td>
-              <td class="status-col"><div class="status-pair">${statusButtons(b.month, b.client)}</div></td>
+              <td class="status-col">${billButtons(b.bill)}</td>
             </tr>`).join('')}
         </tbody>
       </table>
@@ -1809,8 +1861,12 @@ async function copyBilling() {
   // 委託費・純利益はディレクタータブの「表をコピー」で
   const lines = [['クライアント', 'ショート本数', 'ショート金額', 'ロング本数', 'ロング金額', '請求額', '請求書発行日', '入金確認日'].join('\t')];
   for (const r of rows) {
-    const inv = invoiceOf(state.billMonth, r.client);
-    lines.push([r.client, r.short.count, r.short.amount, r.long.count, r.long.amount, r.total, inv.invoicedAt ?? '', inv.paidAt ?? ''].join('\t'));
+    // 請求書が 2 枚以上ある時は、1 枚ずつ 1 行にする
+    for (const b of billsFor(state.billMonth, r.client)) {
+      const part = (kind) => b.projects.filter((p) => p.kind === kind);
+      const sums = ['short', 'long'].flatMap((k) => [part(k).reduce((s, p) => s + p.count, 0), part(k).reduce((s, p) => s + amountOf(p), 0)]);
+      lines.push([r.client, ...sums, billTotal(b), b.invoicedAt ?? '', b.paidAt ?? ''].join('\t'));
+    }
   }
   try {
     await navigator.clipboard.writeText(lines.join('\n'));
@@ -1950,6 +2006,46 @@ function priceClientNames() {
   return [...new Set([...Object.keys(state.settings?.clientPrices ?? {}), ...clientNames()])].sort(compareClients);
 }
 
+// 単価タブ：そのクライアントの動画を「何月分」として請求するか
+function billingRuleHtml(name) {
+  const rule = billingRuleOf(state.settings, name);
+  return `
+    <div class="pr-cell pr-link pr-billing"><label><span class="pr-label">請求の決め方（何月分にするか）</span>
+        <select data-billing-by>${Object.entries(BILLING_BY).map(([k, v]) => `<option value="${k}" ${k === rule.by ? 'selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="pr-check"><input type="checkbox" data-billing-title ${rule.titleMonth ? 'checked' : ''}><span>案件名に「○月」があれば、その月分にする</span></label>
+    </div>`;
+}
+
+// 請求の決め方を変えて、まだ請求していない案件の請求月をそろえる（手で決めた月・請求書に入れた物はそのまま）。元に戻せる
+async function setBillingRule(client, rule) {
+  const before = state.settings?.billingRules?.[client] ?? null;
+  const putRule = (r) => {
+    const all = { ...(state.settings?.billingRules ?? {}) };
+    if (r) all[client] = r; else delete all[client];
+    updateSettings({ billingRules: all });
+  };
+  putRule(rule);
+  const changed = rebillClient(state.projects, state.invoices.values(), state.settings, client);
+  const olds = changed.map((p) => byId(p.id));
+  await putProjects(changed);
+  showToast(`「${client}」の請求の決め方を「${billingRuleText(rule)}」にしました${changed.length ? `。未請求の ${changed.length}件の請求月を直しました` : ''}`, async () => {
+    putRule(before);
+    await putProjects(olds.map((o) => ({ ...byId(o.id), billingMonth: o.billingMonth, billingManual: o.billingManual ?? null })));
+  });
+}
+
+// 案件をまとめて書く（請求月だけを変える時に使う）
+async function putProjects(list) {
+  const now = nowIso();
+  for (const p of list) {
+    const np = { ...p, fieldAt: { ...(p.fieldAt ?? {}), billingMonth: now, billingManual: now }, updatedAt: now, changedBy: 'アプリ' };
+    state.projects = state.projects.map((x) => (x.id === np.id ? np : x));
+    await saveProject(np);
+  }
+  renderAll();
+  scheduleSync();
+}
+
 // 単価タブ：1 クライアント 1 枠。上の段が単価（ショート・ロング 1本・ロング 1分）、下の段が担当編集者と委託単価
 // 左に色と並び（↑↓）
 function renderPriceList() {
@@ -1995,6 +2091,7 @@ function renderPriceList() {
           <label class="pr-cell pr-link"><span class="pr-label">X のリンク</span>
             <input type="url" inputmode="url" data-link-key="x" value="${esc(clientLinks(name).x ?? '')}" placeholder="https://x.com/…">
           </label>
+          ${billingRuleHtml(name)}
         </div>
         <button type="button" class="ghost icon-btn pr-clear" data-price-clear ${hasAny ? '' : 'disabled'}
           title="このクライアントの単価の設定を消す（案件は消えません）" aria-label="${esc(name)}の単価の設定を消す">✕</button>
@@ -2049,6 +2146,14 @@ function bindPrices() {
     if (key !== 'editor' && raw !== '' && value === null) input.value = '';
     input.closest('[data-price-client]').querySelector('[data-price-clear]').disabled = false;
     showToast(`「${client}」の単価を保存しました`, null);
+  });
+  // 請求の決め方
+  $('price-list').addEventListener('change', (e) => {
+    const box = e.target.closest('.pr-billing');
+    if (!box) return;
+    setBillingRule(box.closest('[data-price-client]').dataset.priceClient, {
+      by: box.querySelector('[data-billing-by]').value, titleMonth: box.querySelector('[data-billing-title]').checked,
+    });
   });
   // YouTube・X のリンク：入れたら保存して、アイコンを取り直す
   $('price-list').addEventListener('change', async (e) => {
@@ -2362,11 +2467,11 @@ async function importData(file) {
   const deleted = new Map(state.deleted);
   for (const p of state.projects) if (!keepIds.has(p.id)) deleted.set(p.id, { id: p.id, deletedAt: now, by: 'アプリ', project: p }); // 消える案件はゴミ箱へ
   for (const id of keepIds) deleted.delete(id);
-  const invoices = new Map([...state.invoices.values()].map((r) => [r.key, { ...r, invoicedAt: null, paidAt: null, updatedAt: now }]));
+  const invoices = new Map([...state.invoices.values()].map((r) => [r.key, { ...r, invoicedAt: null, paidAt: null, projectIds: null, updatedAt: now }]));
   for (const r of Array.isArray(data.invoices) ? data.invoices : []) invoices.set(r.key, { ...r, updatedAt: now });
   resetForm();
   const settings = data.settings ? { ...data.settings, updatedAt: now } : state.settings;
-  await applyData({ projects, invoices: [...invoices.values()], deleted: [...deleted.values()], settings });
+  await applyData({ projects, invoices: freezeInvoices(projects, [...invoices.values()]), deleted: [...deleted.values()], settings });
   scheduleSync();
 }
 
@@ -2380,7 +2485,7 @@ function bindGlobal() {
   document.addEventListener('click', (e) => {
     const r = e.target.closest('[data-request]');
     if (r) { openRequest(r.dataset.request); return; }
-    const t = e.target.closest('[data-open-file],[data-copy-path],[data-make-invoice],[data-project-invoice],[data-stage],[data-done],[data-undone],[data-edit],[data-inv],[data-bill-month],[data-client-filter],[data-editor-filter]');
+    const t = e.target.closest('[data-open-file],[data-copy-path],[data-make-invoice],[data-project-invoice],[data-project-paid],[data-stage],[data-done],[data-undone],[data-edit],[data-inv],[data-bill-month],[data-client-filter],[data-editor-filter]');
     if (!t) {
       // 行・カードの何も無い所（ボタンやリンクの外）を押したら詳細を開く
       const row = e.target.closest('[data-detail]');
@@ -2395,10 +2500,11 @@ function bindGlobal() {
       renderActiveList();
       return;
     }
-    if (t.dataset.makeInvoice) openInvoice(t.dataset.month, t.dataset.client);
+    if (t.dataset.makeInvoice) openInvoice(t.dataset.makeInvoice);
     else if (t.dataset.projectInvoice) openProjectInvoice(t.dataset.projectInvoice);
     else if (t.dataset.stage) toggleStage(t.dataset.id, t.dataset.stage);
-    else if (t.dataset.inv) toggleInvoice(t.dataset.month, t.dataset.client, t.dataset.inv);
+    else if (t.dataset.inv) toggleInvoice(t.dataset.key, t.dataset.inv);
+    else if (t.dataset.projectPaid) toggleProjectPaid(t.dataset.projectPaid);
     else if (t.dataset.billMonth) { state.billMonth = t.dataset.billMonth; renderBilling(); window.scrollTo({ top: 0, behavior: 'smooth' }); }
     else if (t.dataset.clientFilter != null) { state.clientFilter = t.dataset.clientFilter; renderClients(); }
     else if (t.dataset.done) markDone(t.dataset.done);
@@ -2579,7 +2685,11 @@ async function init() {
   resetForm();
   state.settings = loadSettingsLocal();
   state.projects = await loadAll();
-  state.invoices = new Map((await loadInvoices()).map((r) => [r.key, r]));
+  // 0.36 までの発行・入金済みの記録は、今入っている動画で中身を固定する（あとから増えた動画が混ざらないように）
+  const stored = await loadInvoices();
+  const frozen = freezeInvoices(state.projects, stored);
+  for (const [i, r] of frozen.entries()) if (r !== stored[i]) await saveInvoice(r);
+  state.invoices = new Map(frozen.map((r) => [r.key, r]));
   state.deleted = new Map((await loadDeleted()).map((d) => [d.id, d]));
   state.worklogs = new Map((await loadWorklogs()).map((r) => [r.id, r]));
   state.quotes = new Map((await loadQuotes()).map((r) => [r.id, r]));

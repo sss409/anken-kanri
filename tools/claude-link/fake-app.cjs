@@ -11,7 +11,7 @@ const dir = process.argv[2];
 const edits = process.argv[3] ? JSON.parse(process.argv[3]) : null;
 const ctx = { console, syncPref: () => null, drive: () => { throw new Error('no drive'); } };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(path.join(__dirname, '../../js/claude-link.js'), 'utf8'), ctx);
+for (const f of ['util.js', 'billing.js', 'claude-link.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '../../js', f), 'utf8'), ctx, { filename: f });
 
 const read = (n, d) => (fs.existsSync(path.join(dir, n)) ? JSON.parse(fs.readFileSync(path.join(dir, n), 'utf8').replace(/^﻿/, '') || 'null') ?? d : d);
 let data = read('appdata.json', { projects: [], invoices: [], deleted: [], settings: null });

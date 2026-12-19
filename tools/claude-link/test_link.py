@@ -24,6 +24,49 @@ def load_inbox_patches(link):
     return json.loads((link / 'claude-inbox.json').read_text(encoding='utf-8')).get('patches') or []
 
 
+def test_billing(claude, app, appdata, link):
+    """請求の決め方と追加の請求書（0.37.0）：後から増えた動画が、入金済みの請求書に混ざらない"""
+    name, t = 'まとめ払い', '2026-11-10T00:00:00.000Z'
+    d = appdata()
+    for i, (start, due, draft) in enumerate([('2026-11-20', '2026-12-05', '2026-11-28'), ('2026-12-02', '2026-12-10', '2026-12-08'), ('2026-12-12', '2026-12-28', None)]):
+        d['projects'].append({'id': f'bbbbbbb{i}-0000-4000-8000-000000000001', 'client': name, 'title': f'動画{i}', 'kind': 'short', 'unitPrice': 4000,
+                              'count': 1, 'priceUnit': 'video', 'minutes': None, 'extras': [], 'startDate': start, 'dueDate': due, 'billingMonth': '2026-12',
+                              'memo': '', 'status': 'done' if draft else 'active', 'completedAt': due if draft else None, 'draftAt': draft,
+                              'stage': None, 'createdAt': t, 'updatedAt': t})
+    # 0.36 までの記録（どの動画を入れたかが無い）：12 月の全部が入金済み扱い
+    d['invoices'].append({'key': f'2026-12|{name}', 'month': '2026-12', 'client': name, 'invoicedAt': None, 'paidAt': '2026-12-01', 'updatedAt': t})
+    (link / 'appdata.json').write_text(json.dumps(d), encoding='utf-8')
+    app({})
+
+    def months():
+        return [p['billingMonth'] for p in sorted(appdata()['projects'], key=lambda p: p['id']) if p['client'] == name]
+
+    def inv(key):
+        return next((r for r in appdata()['invoices'] if r['key'] == key), {})
+
+    rc, out = claude('price', name, '--billing-by', 'draft')
+    app()
+    check('請求の決め方: 入金済みの動画は動かない', rc == 0 and months() == ['2026-12'] * 3, out)
+    claude('bill', '2026-12', name, '--no', '1', '--paid', 'なし')
+    app()
+    rc, out = claude('price', name, '--billing-by', 'due')
+    app()
+    rc, out = claude('price', name, '--billing-by', 'draft')
+    app()
+    check('請求の決め方: 未請求の動画は初稿を出した月になる', rc == 0 and months() == ['2026-11', '2026-12', '2026-12'], (out, months()))
+    rc, out = claude('bill', '2026-11', name, '--paid', '2026-12-01')
+    app()
+    check('入金に、入れた動画が残る', rc == 0 and inv(f'2026-11|{name}').get('projectIds') == ['bbbbbbb0-0000-4000-8000-000000000001'], out)
+    claude('set', '動画1', '--billing', '2026-11')
+    app()
+    rc, out = claude('billing', '2026-11')
+    check('後から同じ月に増えた動画は未請求のまま', rc == 0 and inv(f'2026-11|{name}')['projectIds'] == ['bbbbbbb0-0000-4000-8000-000000000001'] and '未請求' in out, out)
+    rc, out = claude('bill', '2026-11', name, '--projects', 'bbbbbbb1', '--invoiced', '2026-12-31')
+    app()
+    r = inv(f'2026-11|{name}|2')
+    check('追加の請求書（2 枚目）', rc == 0 and r.get('invoicedAt') == '2026-12-31' and r.get('projectIds') == ['bbbbbbb1-0000-4000-8000-000000000001'], out)
+
+
 def main():
     tmp = Path(tempfile.mkdtemp(prefix='anken-link-'))
     link, company = tmp / 'link', tmp / 'company'
@@ -201,7 +244,7 @@ def main():
     rc, out = claude('bill', '2026-11', '別のクライアント', '--paid', '今日')
     check('その月に案件の無いクライアントは止める', rc == 1, out)
     # アプリで後から入金を外していたら、アプリを残す
-    claude('bill', '2026-11', 'サンプル客A', '--paid', '2026-12-06')
+    claude('bill', '2026-11', 'サンプル客A', '--paid', '2026-12-06', '--no', '1')
     time.sleep(0.05)
     d = appdata()
     for r in d['invoices']:
@@ -266,7 +309,7 @@ def main():
 
     # 請求書（CSV・HTML）→ 発行済み・控え
     outdir = tmp / 'invoices'
-    rc, out = claude('invoice', '2026-11', 'サンプル客A', '--csv', '--html', '--out', str(outdir))
+    rc, out = claude('invoice', '2026-11', 'サンプル客A', '--no', '1', '--csv', '--html', '--out', str(outdir))
     check('invoice が CSV・HTML を作る', rc == 0 and len(list(outdir.glob('*.csv'))) == 1 and len(list(outdir.glob('*.html'))) == 1, out)
     csv = next(outdir.glob('*.csv')).read_text(encoding='utf-8-sig')
     check('ファイル名の決まり・宛名・振込先が入る', next(outdir.glob('*.csv')).name.startswith('202611_株式会社テスト御中')
@@ -274,26 +317,26 @@ def main():
     app()
     r = next(r for r in appdata()['invoices'] if r['key'] == '2026-11|サンプル客A')
     check('請求書を作ると発行済み・控えが残る', r['invoicedAt'] == '2026-11-30' and r['snapshot']['fileName'].startswith('202611'), r)
-    rc, out = claude('invoice', '2026-11', 'サンプル客A', '--csv', '--out', str(tmp / 'again'))
+    rc, out = claude('invoice', '2026-11', 'サンプル客A', '--no', '1', '--csv', '--out', str(tmp / 'again'))
     check('発行済みなら控えを出す（受け箱に書かない）', '控え' in out and '受け箱' not in out, out)
     rc, out = claude('invoice', '--project', '1120_テスト', '--csv', '--out', str(outdir))
     app()
     check('案件別の請求書', rc == 0 and next(p for p in appdata()['projects'] if p['title'] == '1120_テスト').get('invoiceSnapshot'), out)
     if __import__('shutil').which('msedge') or Path(r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe').exists():
-        rc, out = claude('invoice', '2026-11', 'サンプル客A', '--pdf', '--no-mark', '--remake', '--out', str(tmp / 'pdf'))
+        rc, out = claude('invoice', '2026-11', 'サンプル客A', '--no', '1', '--pdf', '--no-mark', '--remake', '--out', str(tmp / 'pdf'))
         pdf = list((tmp / 'pdf').glob('*.pdf'))
         check('PDF を作る（Edge）', rc == 0 and pdf and pdf[0].read_bytes()[:4] == b'%PDF', out)
 
     # 備考は請求書ごと（0.22.0）。前の版の共通の備考は使わない
     claude('setting', '--note', '別のクライアントのメモ')
     app()
-    rc, out = claude('invoice', '2026-11', 'サンプル客A', '--html', '--no-mark', '--remake', '--remark', 'この請求書の備考', '--out', str(tmp / 'note1'))
+    rc, out = claude('invoice', '2026-11', 'サンプル客A', '--no', '1', '--html', '--no-mark', '--remake', '--remark', 'この請求書の備考', '--out', str(tmp / 'note1'))
     app()
     page = next((tmp / 'note1').glob('*.html')).read_text(encoding='utf-8')
     r = next(r for r in appdata()['invoices'] if r['key'] == '2026-11|サンプル客A')
     check('備考: --remark がこの請求書に入り、アプリにも残る', rc == 0 and 'この請求書の備考' in page and '別のクライアントのメモ' not in page
           and r.get('note') == 'この請求書の備考', out)
-    rc, out = claude('invoice', '2026-11', 'サンプル客A', '--html', '--no-mark', '--remake', '--out', str(tmp / 'note2'))
+    rc, out = claude('invoice', '2026-11', 'サンプル客A', '--no', '1', '--html', '--no-mark', '--remake', '--out', str(tmp / 'note2'))
     page = next((tmp / 'note2').glob('*.html')).read_text(encoding='utf-8')
     check('備考: 次に作る時も同じ請求書の備考を使う', rc == 0 and 'この請求書の備考' in page, out)
     rc, out = claude('invoice', '--project', '1120_テスト', '--html', '--no-mark', '--remake', '--out', str(tmp / 'note3'))
@@ -391,6 +434,8 @@ def main():
     md = (Path(env['ANKEN_COMPANY']) / 'secretary' / 'anken-app.md')
     check('作業枠: company の anken-app.md に今日の合計と内訳', rc == 0 and md.exists() and '今日' in md.read_text(encoding='utf-8')
           and '作業 80分・休憩 10分' in md.read_text(encoding='utf-8') and '種類ごと' in md.read_text(encoding='utf-8'), out)
+
+    test_billing(claude, app, appdata, link)
 
     print(f'\n{sum(OK)}/{len(OK)} OK  （一時フォルダ {tmp}）')
     return 0 if all(OK) else 1

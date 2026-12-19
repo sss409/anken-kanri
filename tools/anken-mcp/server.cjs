@@ -52,7 +52,7 @@ class UserError extends Error {}
 // ---------- アプリ本体のコードを読み込む ----------
 // リポジトリの中（tools/anken-mcp/）に置いた時は手元の js/ を、ファイル 1 つだけを置いた時（アプリの「AI とつなぐ」から入れた時）は
 // 公開しているアプリから js/ を取って CONF_DIR/app/ に控え、それを使う（取れない時は控えを使う）。アプリの直しにいつも合う
-const APP_FILES = ['config.js', 'util.js', 'sync.js', 'claude-link.js'];
+const APP_FILES = ['config.js', 'util.js', 'billing.js', 'sync.js', 'claude-link.js'];
 const LOCAL_JS = path.join(ROOT, 'js');
 const isLocal = () => path.basename(__dirname) === 'anken-mcp' && APP_FILES.every((f) => fs.existsSync(path.join(LOCAL_JS, f)));
 const CACHE_JS = path.join(CONF_DIR, 'app');
@@ -84,6 +84,8 @@ function buildApp(read, versionText) {
     feeOf: get('feeOf'),
     todayStr: get('todayStr'),
     newId: get('newId'),
+    billsOf: get('billsOf'),
+    autoBilling: get('autoBilling'),
   };
 }
 
@@ -467,12 +469,14 @@ const TOOLS = [
         by.set(p.client, c);
       }
       if (!by.size) return ok(`${month} が請求月の案件はありません`);
-      const inv = new Map(data.invoices.map((r) => [r.key, r]));
       let total = 0;
       const rows = [...by].map(([client, c]) => {
         total += c.amount;
-        const r = inv.get(`${month}|${client}`);
-        const state = r?.paidAt ? `入金済み ${r.paidAt}` : r?.invoicedAt ? `請求書送付 ${r.invoicedAt}` : '請求前';
+        // 同じ月に請求書が 2 枚以上ある時は、1 枚ずつの金額と状態を並べる
+        const says = (b) => (b.paidAt ? `入金済み ${b.paidAt}` : b.invoicedAt ? `請求書送付 ${b.invoicedAt}` : '請求前');
+        const bills = App.billsOf(data.projects, data.invoices, month, client);
+        const state = bills.length === 1 ? says(bills[0])
+          : bills.map((b) => `${slipName(b)} ${yen(b.projects.reduce((s, p) => s + App.amountOf(p), 0))} ${says(b)}`).join(' ／ ');
         return `- ${client}：${yen(c.amount)}（${c.count} 件${c.notDone ? `・うち未完了 ${c.notDone}` : ''}）｜${state}`;
       });
       return ok(`${month} の請求 合計 ${yen(total)}\n${rows.join('\n')}`);
@@ -492,7 +496,8 @@ const TOOLS = [
         dueDate: normDate(a.dueDate, 'dueDate'), memo: a.memo ?? '', progress: a.progress ?? '', request: a.request ?? '',
         status: 'active', completedAt: null, stage: null,
       };
-      p.billingMonth = a.billingMonth ?? p.dueDate.slice(0, 7);
+      // 省いた時は、クライアントごとの決め方どおりの月（アプリの入力画面と同じ）
+      p.billingMonth = a.billingMonth ?? App.autoBilling(p, data.settings).month;
       if (!MONTH_RE.test(p.billingMonth)) throw new UserError('billingMonth は YYYY-MM の形で');
       if (!(p.unitPrice >= 0) || !(p.count > 0)) throw new UserError('unitPrice は 0 以上、count は 1 以上で');
       if (priceUnit === 'minute' && !(Number(p.minutes) > 0)) throw new UserError('1分あたりの単価の時は minutes（1本の尺・分）を入れてください');
@@ -564,9 +569,10 @@ const TOOLS = [
   },
   {
     name: 'anken_invoice', title: '請求書の送付・入金を記録（2 段）',
-    description: '請求月×クライアントの、請求書を送った日・入金があった日を記録する（null で取り消し）。請求書の中身（PDF）はアプリで作る。1 回目は下見だけ。',
+    description: '請求月×クライアントの、請求書を送った日・入金があった日を記録する（null で取り消し）。同じ月に請求書が 2 枚以上ある時は no で選ぶ（並びは anken_billing）。請求書の中身（PDF）はアプリで作る。1 回目は下見だけ。',
     inputSchema: S({
       month: str('請求月 YYYY-MM'), client: str('クライアント名（正確に）'),
+      no: { type: 'integer', minimum: 1, description: '何枚目の請求書か（その月の請求書が 1 枚だけなら省く）' },
       invoicedAt: { type: ['string', 'null'], description: '請求書を送った日 YYYY-MM-DD・"today"・null（取り消し）' },
       paidAt: { type: ['string', 'null'], description: '入金があった日 YYYY-MM-DD・"today"・null（取り消し）' },
       ...W,
@@ -575,17 +581,24 @@ const TOOLS = [
       if (!MONTH_RE.test(a.month ?? '')) throw new UserError('month は YYYY-MM の形で');
       const clients = new Set(data.projects.filter((p) => p.billingMonth === a.month).map((p) => p.client));
       if (!clients.has(a.client)) throw new UserError(`${a.month} が請求月の「${a.client}」の案件がありません（あるのは: ${[...clients].join('・') || 'なし'}）`);
-      const key = `${a.month}|${a.client}`;
+      const bills = App.billsOf(data.projects, data.invoices, a.month, a.client).filter((b) => b.key);
+      const slip = a.no ? bills.find((b) => slipNo(b) === a.no) : bills.length === 1 ? bills[0] : null;
+      if (!slip) throw new UserError(`どの請求書かを no で選んでください（あるのは: ${bills.map((b) => `${slipName(b)} ${b.projects.length} 件`).join('・') || '案件別の請求書だけ'}）`);
+      const { key } = slip;
       const r = data.invoices.find((x) => x.key === key) ?? {};
       const after = {};
       if (a.invoicedAt !== undefined) after.invoicedAt = normDate(a.invoicedAt, 'invoicedAt', { allowNull: true });
       if (a.paidAt !== undefined) after.paidAt = normDate(a.paidAt, 'paidAt', { allowNull: true });
       if (!Object.keys(after).length) throw new UserError('invoicedAt か paidAt を入れてください');
       const before = Object.fromEntries(Object.keys(after).map((k) => [k, r[k] ?? null]));
-      return { patch: { op: 'invoice', key, before, after }, preview: `${a.month} ${a.client} の請求:\n${diffText(before, after)}` };
+      return { patch: { op: 'invoice', key, before, after }, preview: `${a.month} ${a.client} の請求（${slipName(slip)}・${slip.projects.length} 件）:\n${diffText(before, after)}` };
     }),
   },
 ];
+
+// 請求書が何枚目か（キーの最後の数字。付いていなければ 1 枚目）
+const slipNo = (b) => Number(/\|(\d+)$/.exec(b.key ?? '')?.[1] ?? 1);
+const slipName = (b) => (b.type === 'project' ? `案件別「${b.projects[0].title || '案件名なし'}」` : `${slipNo(b)}枚目${b.type === 'open' ? '（まだ請求していない分）' : ''}`);
 
 const INSTRUCTIONS = `案件管理アプリ（動画編集などの案件・納期・単価・請求を管理する PWA、${APP_URL}）を、使う人本人の Google アカウントのデータで読み書きする窓口です。
 - 最初に anken_status を呼ぶ。ログインがまだなら anken_login を呼び、使う人にブラウザで許可してもらう。

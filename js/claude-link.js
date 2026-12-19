@@ -14,10 +14,10 @@ const LINK_INBOX = 'claude-inbox.json';
 // Claude が変えてよい項目（案件）
 const LINK_FIELDS = ['client', 'title', 'kind', 'unitPrice', 'count', 'priceUnit', 'minutes', 'extras', 'startDate', 'dueDate',
   'billingMonth', 'memo', 'progress', 'request', 'stage', 'cutAt', 'draftAt', 'revisionAt', 'status', 'completedAt', 'editor', 'feeUnit', 'outsources',
-  'invoicedAt', 'invoiceSnapshot', 'invoiceNote', 'deliveries', 'projectFile'];
+  'invoicedAt', 'paidAt', 'invoiceSnapshot', 'invoiceNote', 'deliveries', 'projectFile', 'billingManual'];
 const LINK_REQUIRED = ['client', 'kind', 'unitPrice', 'count', 'startDate', 'dueDate', 'billingMonth'];
 // 請求書・振込の状態（請求月 × クライアント）で Claude が変えてよい項目
-const LINK_INVOICE_FIELDS = ['invoicedAt', 'paidAt', 'snapshot', 'note'];
+const LINK_INVOICE_FIELDS = ['invoicedAt', 'paidAt', 'snapshot', 'note', 'projectIds'];
 // 設定で Claude が変えられない所（アイコンの画像はアプリが取る）
 const LINK_SETTINGS_LOCKED = ['clientIcons', 'updatedAt'];
 
@@ -70,7 +70,8 @@ const linkEq = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 //   update   … 案件の項目を変える（projectId・before・after）
 //   delete   … 案件をゴミ箱に移す（projectId・seen＝Claude が見た updatedAt）。設定画面のゴミ箱から戻せる
 //   restore  … ゴミ箱から戻す（projectId。ゴミ箱に中身が無い時は project）
-//   invoice  … 請求書・振込の状態（key＝"YYYY-MM|クライアント"・before・after。invoicedAt・paidAt・snapshot）
+//   invoice  … 請求書・振込の状態（key＝"YYYY-MM|クライアント"、追加の請求書は "YYYY-MM|クライアント|2"・before・after。
+//              invoicedAt・paidAt・snapshot・projectIds＝その請求書に入れた案件の id。省くと、まだ請求していない分が入る）
 //   settings … 設定（changes＝[{ path: [...], before, after, remove }]。単価タブ・委託先・請求書の設定・ファイル名の決まりなど）
 //   import   … 読み込みと同じ置き換え（data）。消える案件はゴミ箱へ
 
@@ -102,7 +103,8 @@ const pickWorkFields = (o) => Object.fromEntries(Object.entries(o).filter(([k]) 
 // 返り値: { data, results, changed, iconClients }
 function applyClaudePatches(data, patches, doneIds, now = new Date().toISOString()) {
   let projects = data.projects.map((p) => ({ ...p }));
-  const invoices = new Map((data.invoices ?? []).map((r) => [r.key, { ...r }]));
+  const invoices = new Map(freezeInvoices(projects, data.invoices ?? []).map((r) => [r.key, { ...r }]));
+  const billed = () => billedProjectIds(projects, invoices.values());
   const deleted = new Map((data.deleted ?? []).map((d) => [d.id, { ...d }]));
   const worklogs = new Map((data.worklogs ?? []).map((r) => [r.id, { ...r }]));
   let settings = data.settings ?? null;
@@ -139,7 +141,9 @@ function applyClaudePatches(data, patches, doneIds, now = new Date().toISOString
         else {
           const rec = { title: '', priceUnit: 'video', minutes: null, extras: [], memo: '', stage: null, status: 'active', completedAt: null };
           for (const k of LINK_FIELDS) if (p[k] !== undefined) rec[k] = p[k];
-          projects.push({ ...rec, id: p.id, createdAt: patch.at ?? now, updatedAt: now, changedBy: by });
+          // 納期の月と違う請求月が渡されたら、手で決めた月として残す
+          if (rec.billingManual == null) rec.billingManual = isBillingManual(rec);
+          projects.push(withAutoBilling({ ...rec, id: p.id, createdAt: patch.at ?? now, updatedAt: now, changedBy: by }, null, settings, billed()));
           changed = true;
         }
       } else if (patch.op === 'update') {
@@ -163,7 +167,9 @@ function applyClaudePatches(data, patches, doneIds, now = new Date().toISOString
           if (set.length) {
             const np = { ...p, updatedAt: now, changedBy: by, fieldAt: { ...(p.fieldAt ?? {}) } };
             for (const k of set) { np[k] = after[k]; np.fieldAt[k] = patch.at ?? now; }   // 項目ごとの時刻（0.25.0）
-            projects[i] = np;
+            // 請求月をはっきり渡されたら手で決めた扱い（決め方どおりの月なら自動のまま）。それ以外は決め方どおりに直す
+            if (set.includes('billingMonth') && !set.includes('billingManual')) np.billingManual = np.billingMonth !== autoBilling(np, settings).month;
+            projects[i] = withAutoBilling(np, p, settings, billed());
             changed = true;
           }
           finish(set, kept);
@@ -200,8 +206,9 @@ function applyClaudePatches(data, patches, doneIds, now = new Date().toISOString
         }
       } else if (patch.op === 'invoice') {
         const key = patch.key ?? '';
-        if (!/^\d{4}-\d{2}\|./.test(key)) throw new Error(`請求の key が変です: ${key}`);
-        const [month, client] = [key.slice(0, 7), key.slice(8)];
+        const parsed = parseBillKey(key);
+        if (!parsed) throw new Error(`請求の key が変です: ${key}`);
+        const { month, client } = parsed;
         res.key = key;
         res.title = `${month} ${client}`;
         const r = invoices.get(key) ?? { key, month, client, invoicedAt: null, paidAt: null };
@@ -215,9 +222,9 @@ function applyClaudePatches(data, patches, doneIds, now = new Date().toISOString
           if (d === 'set') set.push(k); else if (d === 'keep') kept.push(k);
         }
         if (set.length) {
-          const nr = { ...r, updatedAt: now, changedBy: by };
-          for (const k of set) nr[k] = after[k];
-          invoices.set(key, nr);
+          const diff = Object.fromEntries(set.map((k) => [k, after[k]]));
+          const open = openProjects(projects, invoices.values(), month, client);
+          invoices.set(key, withInvoicePatch({ ...r, updatedAt: now, changedBy: by }, diff, open, settings));
           changed = true;
         }
         finish(set, kept);
@@ -243,6 +250,14 @@ function applyClaudePatches(data, patches, doneIds, now = new Date().toISOString
         if (set.length) {
           settings = { ...next, updatedAt: now };
           changed = true;
+          // 請求の決め方が変わったら、まだ請求していない案件の請求月をそろえる
+          const rules = [...new Set((patch.changes ?? []).map((c) => c.path).filter((x) => x?.[0] === 'billingRules'))];
+          const clients = rules.some((x) => !x[1]) ? [...new Set(projects.map((p) => p.client))] : [...new Set(rules.map((x) => x[1]))];
+          for (const c of clients) {
+            for (const np of rebillClient(projects, invoices.values(), settings, c)) {
+              projects = projects.map((p) => (p.id === np.id ? { ...np, updatedAt: now, changedBy: by } : p));
+            }
+          }
         }
         finish(set, kept);
       } else if (patch.op === 'import') {
@@ -255,8 +270,9 @@ function applyClaudePatches(data, patches, doneIds, now = new Date().toISOString
         for (const p of projects) if (!keepIds.has(p.id)) deleted.set(p.id, { id: p.id, deletedAt: now, by, project: p });
         for (const id of keepIds) deleted.delete(id);
         projects = list.map((p) => ({ ...p, updatedAt: now, changedBy: by }));
-        for (const [k, r] of invoices) invoices.set(k, { ...r, invoicedAt: null, paidAt: null, updatedAt: now });
+        for (const [k, r] of invoices) invoices.set(k, { ...r, invoicedAt: null, paidAt: null, projectIds: null, updatedAt: now });
         for (const r of Array.isArray(d.invoices) ? d.invoices : []) invoices.set(r.key, { ...r, updatedAt: now });
+        for (const r of freezeInvoices(projects, [...invoices.values()])) invoices.set(r.key, r);
         if (d.settings) {
           const icons = settings?.clientIcons;
           settings = { ...d.settings, ...(icons && !d.settings.clientIcons ? { clientIcons: icons } : {}), updatedAt: now };

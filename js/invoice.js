@@ -26,7 +26,8 @@ function updateSettings(patch) {
 // ---------- 中身 ----------
 
 // 開いている請求書。mode は 'month'（クライアント別）か 'project'（案件別）、'quote' は見積書（quote.js・0.29.0）。snapshot があるときは控えを見ている
-const inv = { mode: null, month: null, client: null, projectId: null, snapshot: null };
+const inv = { mode: null, month: null, client: null, projectId: null, snapshot: null,
+  key: null, picked: null }; // key＝請求の記録のキー（クライアント別）、picked＝この請求書に入れる動画の id
 
 const projectLabel = (p) => p.title || `${KIND_LABEL[p.kind]}動画編集`;
 const KIND_NAME = { month: 'クライアント別（月末まとめ）', project: '案件別（単発）', quote: '見積書' };
@@ -45,9 +46,29 @@ function invoiceProjects() {
     const p = byId(inv.projectId);
     return p ? [p] : [];
   }
-  return state.projects
-    .filter((p) => p.billingMonth === inv.month && p.client === inv.client)
-    .sort(byDueThenNo);
+  return pickableProjects().filter((p) => inv.picked.has(p.id));
+}
+
+// この請求書に入れられる動画：今入っている物と、まだ請求していない物
+function pickableProjects() {
+  const bills = billsFor(inv.month, inv.client);
+  return bills.filter((b) => b.key === inv.key || b.type === 'open').flatMap((b) => b.projects).sort(byDueThenNo);
+}
+
+// 最初に選んでおく動画：発行・入金の付いた請求書ならその中身、まだなら請求してよい物（終わった物。無ければ全部）
+function defaultPicked() {
+  const bill = billsFor(inv.month, inv.client).find((b) => b.key === inv.key);
+  if (!bill) return new Set();
+  return new Set((bill.type === 'open' ? readyToBill(bill.projects, state.settings) : bill.projects).map((p) => p.id));
+}
+
+// 「この請求書に入れる動画」の一覧（クライアント別の請求書だけ）
+function renderInvoicePick() {
+  const list = inv.mode === 'month' ? pickableProjects() : [];
+  $('iv-pick').hidden = !list.length;
+  $('iv-pick-list').innerHTML = list.map((p) => `
+    <label><input type="checkbox" data-pick="${esc(p.id)}" ${inv.picked.has(p.id) ? 'checked' : ''}>
+      <span class="grow">${esc(projectLabel(p))}${p.status === 'done' ? '' : ' <small class="muted">（未完了）</small>'}</span><span class="num">${yen(amountOf(p))}</span></label>`).join('');
 }
 
 // 1 案件 1 行。1分あたりの案件は「数量＝尺の合計（分）・単価＝1分あたり」、追加料金はその下に 1 項目 1 行
@@ -188,7 +209,10 @@ function nameValues(d) {
 function invoiceFileName(d) {
   if (inv.mode === 'quote') return quoteFileName(d);
   if (inv.snapshot) return inv.snapshot.fileName;
-  return applyNameRule(nameRules()[inv.mode === 'project' ? 'project' : 'month'], nameValues(d));
+  const name = applyNameRule(nameRules()[inv.mode === 'project' ? 'project' : 'month'], nameValues(d));
+  // 同じ月の追加の請求書は、1 枚目のファイルを上書きしないように番号を付ける
+  const no = inv.mode === 'month' ? parseBillKey(inv.key)?.no ?? 1 : 1;
+  return no > 1 ? `${name}_追加${no}` : name;
 }
 
 // 請求タブの一番上のボタン（いまの決まりで付く名前の例を出す）。押すとファイル名の画面へ
@@ -283,8 +307,8 @@ function bindNameRules() {
 
 // ---------- 控え（発行した請求書） ----------
 
-function monthSnapshot(month, client) {
-  const r = invoiceOf(month, client);
+function monthSnapshot(key) {
+  const r = invoiceOf(key);
   return r.invoicedAt && r.snapshot ? r.snapshot : null;
 }
 
@@ -298,20 +322,12 @@ function issuedInvoices() {
   return list.sort((a, b) => b.savedAt.localeCompare(a.savedAt));
 }
 
-async function saveMonthRecord(month, client, patch) {
-  const r = { ...invoiceOf(month, client), ...patch, updatedAt: nowIso() };
-  state.invoices.set(r.key, r);
-  await saveInvoice(r);
-  renderAll();
-  scheduleSync();
-}
-
 // 保存したら控えを残し、「請求書 発行済」にする。クライアント別はその月のそのクライアント、案件別はその案件
 function markIssued(d) {
   if (inv.mode === 'quote') { quoteSaved(); return; }
   const today = todayStr();
   const snapshot = {
-    mode: inv.mode, month: inv.month, client: inv.client, projectId: inv.projectId,
+    mode: inv.mode, key: inv.key, month: inv.month, client: inv.client, projectId: inv.projectId,
     title: $('invoice-title').textContent, fileName: invoiceFileName(d), savedAt: nowIso(), data: d,
   };
   if (inv.mode === 'project') {
@@ -320,9 +336,10 @@ function markIssued(d) {
     if (!p.invoicedAt) showToast(`「${projectLabel(p)}」を「請求書 発行済」にしました`, null);
     upsert({ ...p, invoicedAt: p.invoicedAt || today, invoiceSnapshot: snapshot });
   } else {
-    const r = invoiceOf(inv.month, inv.client);
+    const r = invoiceOf(inv.key);
     if (!r.invoicedAt) showToast(`${monthLabel(inv.month)}分の${inv.client}を「請求書 発行済」にしました`, null);
-    saveMonthRecord(inv.month, inv.client, { invoicedAt: r.invoicedAt || today, snapshot });
+    // 控えを見ながら保存し直した時は、入れた動画を変えない
+    patchInvoice(inv.key, { invoicedAt: r.invoicedAt || today, snapshot, ...(inv.snapshot ? {} : { projectIds: invoiceProjects().map((p) => p.id) }) });
   }
 }
 
@@ -331,19 +348,19 @@ function markIssued(d) {
 
 function invoiceNoteOf(t) {
   if (t.mode === 'project') return byId(t.projectId)?.invoiceNote ?? '';
-  return invoiceOf(t.month, t.client).note ?? '';
+  return invoiceOf(t.key).note ?? '';
 }
 
 let noteTimer = null;
 function saveInvoiceNote(value) {
-  const t = { mode: inv.mode, month: inv.month, client: inv.client, projectId: inv.projectId };
+  const t = { mode: inv.mode, key: inv.key, projectId: inv.projectId };
   clearTimeout(noteTimer);
   noteTimer = setTimeout(() => {
     if (t.mode === 'project') {
       const p = byId(t.projectId);
       if (p && (p.invoiceNote ?? '') !== value) upsert({ ...p, invoiceNote: value });
-    } else if ((invoiceOf(t.month, t.client).note ?? '') !== value) {
-      saveMonthRecord(t.month, t.client, { note: value });
+    } else if ((invoiceOf(t.key).note ?? '') !== value) {
+      patchInvoice(t.key, { note: value });
     }
   }, 500);
 }
@@ -351,18 +368,19 @@ function saveInvoiceNote(value) {
 // ---------- 画面 ----------
 
 // クライアント別：発行済みなら控えを開く。まだなら作る（発効日は請求月の末日、お支払期限は翌月の末日）
-function openInvoice(month, client, { remake = false } = {}) {
-  const target = { mode: 'month', month, client, projectId: null };
-  const snap = remake ? null : monthSnapshot(month, client);
+function openInvoice(key, { remake = false } = {}) {
+  const { month, client, no } = parseBillKey(key);
+  const target = { mode: 'month', key, month, client, projectId: null };
+  const snap = remake ? null : monthSnapshot(key);
   if (snap) { showSnapshot(target, snap); return; }
-  showEditor(target, monthEnd(month), monthEnd(shiftMonth(month, 1)), `${monthLabel(month)}分　${client}`);
+  showEditor(target, monthEnd(month), monthEnd(shiftMonth(month, 1)), `${monthLabel(month)}分${no > 1 ? `（追加 ${no}枚目）` : ''}　${client}`);
 }
 
 // 案件別（単発）：発行済みなら控えを開く。まだなら作る（発効日は今日、お支払期限は翌月の末日）
 function openProjectInvoice(id, { remake = false } = {}) {
   const p = byId(id);
   if (!p) return;
-  const target = { mode: 'project', month: p.billingMonth, client: p.client, projectId: id };
+  const target = { mode: 'project', key: null, month: p.billingMonth, client: p.client, projectId: id };
   const snap = remake ? null : projectSnapshot(p);
   if (snap) { showSnapshot(target, snap); return; }
   const today = todayStr();
@@ -371,6 +389,8 @@ function openProjectInvoice(id, { remake = false } = {}) {
 
 function showEditor(target, issue, due, title) {
   Object.assign(inv, target, { snapshot: null });
+  inv.picked = inv.mode === 'month' ? defaultPicked() : null;
+  renderInvoicePick();
   const s = state.settings ?? {};
   $('iv-to').value = s.addressees?.[inv.client] ?? inv.client;
   setHonorific(s.honorifics?.[inv.client] ?? '様');
@@ -388,6 +408,7 @@ function showEditor(target, issue, due, title) {
 
 function showSnapshot(target, snap) {
   Object.assign(inv, target, { snapshot: snap });
+  inv.picked = inv.mode === 'month' ? defaultPicked() : null;
   const saved = new Date(snap.savedAt);
   $('iv-v-saved').textContent = `${shortDate(fmtDate(saved))} ${saved.getHours()}:${String(saved.getMinutes()).padStart(2, '0')}`;
   $('iv-v-file').textContent = snap.fileName;
@@ -407,7 +428,7 @@ function openView(title) {
   $('invoice-title').textContent = title;
   $('invoice-kind').textContent = viewing ? `発行済み・${KIND_NAME[inv.mode]}` : KIND_NAME[inv.mode];
   $('invoice-kind').dataset.mode = inv.mode;
-  $('iv-issue-hint').textContent = inv.mode === 'project' ? 'この案件は' : 'この月のこのクライアントは';
+  $('iv-issue-hint').textContent = inv.mode === 'project' ? 'この案件は' : '選んだ動画の分だけが';
   document.body.classList.toggle('invoice-viewing', viewing);
   document.body.classList.toggle('quote-mode', inv.mode === 'quote');
   document.body.classList.add('invoice-open');
@@ -487,7 +508,7 @@ function issuedListHtml() {
   return head + `<div class="card issued-list">${list.map((s) => {
     const open = s.mode === 'project'
       ? `data-project-invoice="${esc(s.projectId)}"`
-      : `data-make-invoice="1" data-month="${esc(s.month)}" data-client="${esc(s.client)}"`;
+      : `data-make-invoice="${esc(s.key ?? billKey(s.month, s.client))}"`;
     return `<button class="issued-item" ${open} style="${clientStyle(s.client)}">
       <span class="issued-date">${shortDate(fmtDate(new Date(s.savedAt)))}</span>
       <span class="invoice-kind" data-mode="${s.mode}">${s.mode === 'project' ? '案件別' : 'クライアント別'}</span>
@@ -499,7 +520,7 @@ function issuedListHtml() {
 
 function checkInvoice(d) {
   if (inv.mode === 'quote') return checkQuote(d);
-  if (!d.items.length) { alert('この月・このクライアントの案件がありません'); return false; }
+  if (!d.items.length) { alert('請求書に入れる動画がありません'); return false; }
   if (!d.to) { alert('宛名を入れてください'); $('iv-to').focus(); return false; }
   return true;
 }
@@ -727,7 +748,7 @@ function bindInvoice() {
   // 控えから作り直す（いまの案件・設定の内容で新しく作る）
   $('iv-remake').addEventListener('click', () => {
     if (inv.mode === 'project') openProjectInvoice(inv.projectId, { remake: true });
-    else openInvoice(inv.month, inv.client, { remake: true });
+    else openInvoice(inv.key, { remake: true });
   });
   $('iv-form').addEventListener('submit', (e) => e.preventDefault());
   $('iv-honorific').addEventListener('click', (e) => {
@@ -739,7 +760,8 @@ function bindInvoice() {
   });
   $('iv-form').addEventListener('input', (e) => {
     const id = e.target.id;
-    if (id === 'iv-to') {
+    if (e.target.dataset.pick) inv.picked[e.target.checked ? 'add' : 'delete'](e.target.dataset.pick);
+    else if (id === 'iv-to') {
       const addressees = { ...(state.settings?.addressees ?? {}), [inv.client]: e.target.value.trim() };
       updateSettings({ addressees });
     } else if (id === 'iv-myname') updateSettings({ myName: e.target.value.trim() });

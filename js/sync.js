@@ -33,7 +33,7 @@ function mergeData(a, b) {
   const quotes = newerWins([...(a.quotes ?? []), ...(b.quotes ?? [])], (r) => r.id, (r) => r.updatedAt);
   // 請求書の設定（自分の名前・振込先など）は丸ごと 1 つ。新しく変えた方を残す
   const settings = (b.settings?.updatedAt ?? '') > (a.settings?.updatedAt ?? '') ? b.settings : (a.settings ?? b.settings ?? null);
-  return { projects: [...projects.values()], invoices: [...invoices.values()], deleted: [...deleted.values()], worklogs: [...worklogs.values()], quotes: [...quotes.values()], settings };
+  return { projects: [...projects.values()], invoices: freezeInvoices([...projects.values()], [...invoices.values()]), deleted: [...deleted.values()], worklogs: [...worklogs.values()], quotes: [...quotes.values()], settings };
 }
 
 // 中身が同じか（並び順は問わない）
