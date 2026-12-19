@@ -1,6 +1,6 @@
 // 公開の記録（0.40.0。0.41.0 で X も自動で見る）：納品した動画が、クライアントの YouTube・X に出たか
 //   published    … 決まった物。{ by: 'auto'|'hand', youtube?: { id, url, title, at }, x?: { id, url, title, at }, none?: true（公開しない）, not?: [違うと言われた動画の id] }
-//   publishCheck … PC の見張り（反応分析部の pub_watch.py）だけが書く。{ since: 最後の提出か完了の日, cands: [{ id, url, title, at }], noFile?: true（提出ファイルの記録が無く、動画の長さで確かめられない）, x?: X を 'ok' 見られている・'down' 確かめられていない（無ければ見ていない） }
+//   publishCheck … PC の見張り（反応分析部の pub_watch.py）だけが書く。{ since: 最後の提出か完了の日, cands: [{ id, url, title, at, like?: [投稿の文で案件の内容と似ている言葉] }], noFile?: true（提出ファイルの記録が無く、動画の長さで確かめられない）, x?: X を 'ok' 見られている・'down' 確かめられていない（無ければ見ていない） }
 // 手で決めた物（by: 'hand'）は、見張りが上書きしない
 
 const PUBLISH_SITE = { youtube: 'YouTube', x: 'X' };
@@ -71,6 +71,7 @@ function publishSection(p) {
   const item = (v, head, btns) => `<li class="delivery-item">
       <div class="delivery-head">${head}<span class="muted">${v.at ? shortDate(v.at) : '公開日は見張りが後で入れる'}</span></div>
       ${v.title ? `<div class="delivery-name">${esc(v.title)}</div>` : ''}
+      ${v.like?.length ? `<div class="muted">似ている所: ${v.like.map((w) => `「${esc(w)}」`).join('')}</div>` : ''}
       <div class="delivery-btns">${btns}</div></li>`;
   const on = publishedSites(p).map((s) => item(p.published[s], publishLink({ ...p.published[s], at: '' }, s, 'publish-tag on'), btn(`clear-${s}`, 'この動画ではない', p.published[s].id)));
   const cands = publishCands(p).map((c) => item(c, `<a class="publish-tag cand" href="${esc(parsePublishUrl(c.url).url)}" target="_blank" rel="noopener noreferrer">▶ 候補を見る</a>`,
