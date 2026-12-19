@@ -670,6 +670,7 @@ def cmd_publish(a) -> None:
 
 VIDEOS_APP = (0, 43, 0)
 HEX_COLOR_APP = (0, 44, 0)  # クライアントの色を #rrggbb で持つ
+ICON_FROM_APP = (0, 47, 0)  # Twitch のリンクと、アイコンに使う所
 
 
 def cmd_videos(a) -> None:
@@ -1179,7 +1180,7 @@ def cmd_restore(a) -> None:
     print(f'受け箱に追加しました\n{row(d["project"])}')
 
 
-# ---------- 請求・ディレクター・カレンダー・クライアント別（タブの中身を文字で） ----------
+# ---------- 請求・ディレクター・カレンダー・クライアント（タブの中身を文字で） ----------
 
 def client_order(v: dict, names) -> list[str]:
     order = v['settings'].get('clientOrder') or []
@@ -1451,7 +1452,7 @@ def cmd_clients(a) -> None:
     names = client_order(v, {p['client'] for p in ps})
     if a.client:
         names = [n for n in names if a.client in n]
-    print(f'{mirror_age_note(m)}\n# クライアント別（{label}・請求月で数える）')
+    print(f'{mirror_age_note(m)}\n# クライアント（{label}・請求月で数える）')
     bills = [b for b in open_bills(v) if inside(b['month'])]
     t = today()
     for n in names:
@@ -1489,6 +1490,11 @@ def price_clients(v: dict) -> list[str]:
     return client_order(v, names)
 
 
+SOCIAL_HELP = {'youtube': 'YouTube のチャンネルのリンク（youtube.com/@… など）を入れてください',
+               'x': 'X のアカウントのリンク（x.com/… など）を入れてください',
+               'twitch': 'Twitch のチャンネルのリンク（twitch.tv/… など）を入れてください'}
+
+
 def social_ok(kind: str, raw: str) -> bool:
     """アプリの parseSocial と同じ見分け方（読めるリンクか）"""
     t = raw.strip()
@@ -1501,6 +1507,9 @@ def social_ok(kind: str, raw: str) -> bool:
     host, parts = mt.group(1).lower(), [x for x in (mt.group(2) or '').split('/') if x]
     if kind == 'youtube':
         return host.endswith('youtube.com') and bool(parts) and (parts[0].startswith('@') or (parts[0] in ('channel', 'c', 'user') and len(parts) > 1))
+    if kind == 'twitch':
+        return host == 'twitch.tv' and bool(parts) and bool(re.fullmatch(r'[A-Za-z0-9_]{2,25}', parts[0])) and parts[0].lower() not in (
+            'videos', 'directory', 'downloads', 'p', 'settings', 'search', 'subscriptions', 'wallet', 'jobs', 'turbo')
     return host in ('x.com', 'twitter.com') and bool(parts) and parts[0] not in ('home', 'i', 'intent', 'search', 'explore', 'hashtag', 'share')
 
 
@@ -1545,13 +1554,20 @@ def cmd_price(a) -> None:
             changes = [(['clientPrices', name], DEL)]
         if a.color is not None:
             changes.append((['clientColors', name], client_color(a.color, m)))
-        for kind in ('youtube', 'x'):
+        if (a.twitch is not None or a.icon) and app_version(m) < ICON_FROM_APP:
+            raise Stop(f'Twitch のリンクとアイコンの選択はアプリ v{".".join(map(str, ICON_FROM_APP))} 以降が取り込みます。写しは v{m.get("appVersion") or "?"} が書いたもの')
+        links = dict((v['settings'].get('clientLinks') or {}).get(name) or {})
+        for kind in SOCIAL_HELP:
             val = getattr(a, kind)
             if val is not None:
                 if val.strip() and not social_ok(kind, val):
-                    raise Stop('YouTube のチャンネルのリンク（youtube.com/@… など）を入れてください' if kind == 'youtube'
-                               else 'X のアカウントのリンク（x.com/… など）を入れてください')
+                    raise Stop(SOCIAL_HELP[kind])
+                links[kind] = val.strip()
                 changes.append((['clientLinks', name, kind], val.strip()))
+        if a.icon:
+            if not links.get(a.icon):
+                raise Stop(f'「{name}」には {a.icon} のリンクがありません。--{a.icon} URL も一緒に付けてください')
+            changes.append((['clientIconFrom', name], a.icon))
         if a.move:
             names = price_clients(v)
             if name not in names:
@@ -2829,12 +2845,13 @@ def main() -> int:
     add_slip_args(s)
     s = sub.add_parser('director', help='ディレクタータブ（--tsv で「表をコピー」と同じ）'); s.add_argument('month', nargs='?'); s.add_argument('--tsv', action='store_true')
     s = sub.add_parser('calendar', help='カレンダータブ（その月の納期）'); s.add_argument('month', nargs='?'); s.add_argument('--done', action='store_true')
-    s = sub.add_parser('clients', help='クライアント別タブ'); s.add_argument('--period', help='all・YYYY-MM・YYYY-MM..YYYY-MM'); s.add_argument('--client')
+    s = sub.add_parser('clients', help='クライアントタブ'); s.add_argument('--period', help='all・YYYY-MM・YYYY-MM..YYYY-MM'); s.add_argument('--client')
     s = sub.add_parser('price', help='単価タブ（クライアントの単価・担当・委託単価・色・並び・リンク）'); s.add_argument('client', nargs='?')
     for o in PRICE_KEYS:
         s.add_argument(f'--{o.replace("_", "-")}', dest=o)
     s.add_argument('--color', help='#rrggbb（例 #1a2b3c）か色相 0〜359、「なし」で元の色'); s.add_argument('--move', help='up・down・top・bottom・何番目')
-    s.add_argument('--youtube'); s.add_argument('--x'); s.add_argument('--add', action='store_true', help='クライアントを一覧に足すだけ')
+    s.add_argument('--youtube'); s.add_argument('--x'); s.add_argument('--twitch')
+    s.add_argument('--icon', choices=['youtube', 'x', 'twitch'], help='アイコンに使う所'); s.add_argument('--add', action='store_true', help='クライアントを一覧に足すだけ')
     s.add_argument('--billing-by', choices=list(bl.BILLING_BY), help='請求の「何月分」の決め方：due 納期・draft 初稿を出した・done 完了した・start 着手した 月')
     s.add_argument('--title-month', choices=['on', 'off'], help='案件名に「○月」があればその月にする')
     s.add_argument('--clear', action='store_true', help='このクライアントの単価の設定を消す（案件は残る）'); s.add_argument('--note')

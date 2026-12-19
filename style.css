@@ -293,7 +293,7 @@ body:not(.director) .dir-only { display: none !important; }
 .bill-slip-head { display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 button.link { border: none; background: none; padding: 0; color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 
-/* ---------- クライアント別 ---------- */
+/* ---------- クライアント ---------- */
 
 .client-filter { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
 .filter-chip { border-radius: 999px; padding: 4px 14px; font-weight: 600; color: var(--muted); }
@@ -941,7 +941,7 @@ button.tiny:disabled { opacity: .3; cursor: default; }
 .price-row .pr-label { display: block; }
 .price-row .pr-clear { margin-top: 18px; }
 
-/* ---------- クライアント別：期間 ---------- */
+/* ---------- クライアント：期間 ---------- */
 
 .period-bar { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; margin-bottom: 12px; }
 .period-bar [hidden] { display: none !important; }
@@ -971,12 +971,12 @@ button.tiny:disabled { opacity: .3; cursor: default; }
   .period-note { display: none; }
 }
 
-/* ---------- クライアントのアイコン（YouTube・X から取る） ---------- */
+/* ---------- クライアントのアイコン（YouTube・X・Twitch から取る） ---------- */
 
 .client-icon { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; flex: none; vertical-align: middle; border: 1px solid var(--border); background: var(--surface-2); }
 .client-icon.small { width: 18px; height: 18px; margin: -2px 4px 0 -4px; border: none; }
 .client-icon.big { width: 32px; height: 32px; }
-/* 案件タブの詳細表示の行：案件名の左に大きく出す。クライアント別は見出しに出すので行では隠す */
+/* 案件タブの詳細表示の行：案件名の左に大きく出す。クライアントタブは見出しに出すので行では隠す */
 .main.with-icon { display: flex; align-items: center; gap: 12px; }
 .main-text { min-width: 0; flex: 1; }
 .client-icon.row { width: 52px; height: 52px; }
@@ -998,17 +998,50 @@ button.tiny:disabled { opacity: .3; cursor: default; }
 }
 .pr-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .pr-title .client-chip { min-width: 0; }
-/* リンクの欄は 3 段目（YouTube と X を半分ずつ） */
-.pr-fields > .pr-link:nth-child(8) { grid-row: 3; grid-column: 1 / span 2; }
-.pr-fields > .pr-link:nth-child(9) { grid-row: 3; grid-column: 3 / span 2; }
+/* リンクの欄は 3 段目（3 つ並べて、右に「名前で探す」） */
+.pr-links { grid-row: 3; grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: 8px 10px; align-items: end; }
 .pr-fields > .pr-billing { grid-row: 4; grid-column: 1 / -1; flex-direction: row; flex-wrap: wrap; align-items: flex-end; gap: 6px 14px; }
 .pr-billing label:first-child { flex: 0 1 260px; }
 .pr-billing .pr-check { padding: 8px 0; }
 .pr-link input { border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; width: 100%; min-width: 0; background: var(--surface-2); font-size: 13px; color: var(--text); }
 .client-group-head .client-icon.big { margin-right: -6px; }
+.client-setup-btn { margin-left: auto; }
+
+/* クライアントの設定（0.47.0・js/client-setup.js） */
+.cs-title-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.cs-title-row h2 { overflow-wrap: anywhere; }
+#cs-icon { display: flex; }
+#client-setup [hidden] { display: none; }
+#cs-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; padding-top: 14px; align-content: start; }
+#cs-body h3 { margin: 0; font-size: 14px; }
+#cs-body p { margin: 0; font-size: 13px; }
+#cs-body input { border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; width: 100%; min-width: 0; background: var(--surface-2); font-size: 13px; color: var(--text); }
+.cs-search { display: flex; gap: 8px; }
+.cs-search input { flex: 1; }
+.cs-search button, .cs-use, .cs-folder button { flex: none; white-space: nowrap; }
+.cs-server { display: grid; gap: 8px; padding: 12px; border-radius: 10px; background: var(--surface-2); }
+.cs-social { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding-top: 12px; border-top: 1px solid var(--border); }
+.cs-social label { font-size: 13px; font-weight: 600; }
+.cs-link { display: flex; gap: 8px; }
+.cs-use { display: inline-flex; align-items: center; gap: 6px; }
+.cs-use.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.cs-use img { width: 22px; height: 22px; border-radius: 50%; }
+.cs-cand { display: flex; align-items: center; gap: 10px; width: 100%; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: none; text-align: left; font-weight: normal; white-space: normal; }
+.cs-cand:hover { background: var(--surface-2); }
+.cs-cand.on { border-color: var(--accent); background: var(--accent-soft); }
+.cs-cand > span:nth-child(2) { flex: 1; min-width: 0; display: grid; overflow-wrap: anywhere; }
+.cs-cand small { color: var(--muted); }
+.cs-cand img, .cs-cand .noimg { width: 36px; height: 36px; border-radius: 50%; flex: none; }
+.cs-folder { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 13px; }
+.cs-folder b { width: 64px; flex: none; }
+.cs-folder > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+html.private #client-setup :is(.cs-cand > span:nth-child(2), .cs-folder > span) { filter: blur(7px); }
+@media (max-width: 600px) { .cs-link { flex-wrap: wrap; } .cs-link input { flex: 1 1 100%; } }
 
 @media (max-width: 860px) {
   .pr-fields > .pr-link { grid-column: 1 / -1 !important; }
+  .pr-links { grid-template-columns: minmax(0, 1fr); }
+  .pr-links .pr-label { min-height: 0; }
 }
 
 /* Claude 連携（設定画面） */
@@ -1138,6 +1171,7 @@ button.publish-tag { cursor: pointer; }
 .work-del { padding: 4px 10px; }
 @media (max-width: 640px) {
   .tabs button { font-size: 11.5px; }
+  .tabs button[data-tab="clients"], .tabs button[data-tab="calendar"] { font-size: 11px; letter-spacing: -.04em; padding-inline: 4px; }
   .tabs button.running::after { width: 5px; height: 5px; margin-left: 2px; }
   .app-header { flex-wrap: wrap; row-gap: 6px; }
   .work-strip { padding: 4px 8px; font-size: 13px; }
@@ -1190,8 +1224,8 @@ button.publish-tag { cursor: pointer; }
 html.private .client-icon { background: #5f9bff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%235f9bff'/%3E%3Crect x='34' y='15' width='32' height='32' rx='15' fill='%23e8f0fe'/%3E%3CclipPath id='c'%3E%3Ccircle cx='50' cy='50' r='45'/%3E%3C/clipPath%3E%3Cpath clip-path='url(%23c)' d='M23 100C23 66 33 52 50 52S77 66 77 100z' fill='%23e8f0fe'/%3E%3C/svg%3E") center / cover no-repeat; border-color: transparent; }
 html.private img.client-icon { content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%235f9bff'/%3E%3Crect x='34' y='15' width='32' height='32' rx='15' fill='%23e8f0fe'/%3E%3CclipPath id='c'%3E%3Ccircle cx='50' cy='50' r='45'/%3E%3C/clipPath%3E%3Cpath clip-path='url(%23c)' d='M23 100C23 66 33 52 50 52S77 66 77 100z' fill='%23e8f0fe'/%3E%3C/svg%3E"); }
 html.private .client-icon.noimg { color: transparent; }
-/* アイコンのリンク（YouTube・X）の欄も伏せる */
-html.private .pd-link input, html.private .pr-link input { -webkit-text-security: disc; }
+/* アイコンのリンク（YouTube・X・Twitch）と、クライアントの設定の欄も伏せる */
+html.private .pd-link input, html.private .pr-link input, html.private #client-setup input { -webkit-text-security: disc; }
 html.private #invoice-paper, html.private #invoice-pages { filter: blur(9px); }
 html.private #f-client, html.private #price-add-name, html.private #f-price, html.private #f-fee,
 html.private #extra-add-price, html.private input[type="number"].price-input { -webkit-text-security: disc; }
@@ -1303,9 +1337,9 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .pd-sec { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 12px 16px; }
 .pd-sec h3 { font-size: 14px; margin: 0 0 8px; padding-left: 8px; border-left: 3px solid var(--accent); }
 .pd-text { white-space: pre-wrap; word-break: break-word; font-size: 14px; line-height: 1.75; }
-/* 詳細のアイコンの設定（今のアイコン＋YouTube・X のリンク） */
+/* 詳細のアイコンの設定（今のアイコン＋YouTube・X・Twitch のリンク） */
 .pd-icon-form { display: flex; align-items: center; gap: 12px; }
-.pd-icon-fields { flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pd-icon-fields { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .pd-link { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .pd-link .pr-label { display: block; }
 .pd-link input { border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; width: 100%; min-width: 0; background: var(--surface-2); font-size: 13px; color: var(--text); }
@@ -1343,6 +1377,13 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .ar-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .ar-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
 .ar-save, .ar-detail { padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.ar-for { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.ar-for .field { flex: 1 1 180px; }
+.ar-dir-row { display: flex; align-items: end; gap: 8px; }
+.ar-dir-row .field { flex: 1; min-width: 0; }
+.ar-dir-row button { flex: none; }
+.ar-folder { flex: 1; min-width: 0; align-self: center; overflow-wrap: anywhere; font-size: 13px; }
+.ar-save [hidden] { display: none; }
 .ar-split { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
 .ar-split input { width: auto; }
 #view-archive .ar-note { padding: 6px 2px; font-size: 13px; }
@@ -1389,7 +1430,7 @@ button.ar-row.active { background: var(--accent-soft); }
 .ar-job-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ar-job.error .muted { color: var(--danger); }
 .ar-job.done .muted { color: var(--done); }
-html.private #view-archive :is(.ar-name, .ar-thumb, .ar-avatar, #ar-dir) { filter: blur(7px); }
+html.private #view-archive :is(#ar-client, .ar-name, .ar-thumb, .ar-avatar, #ar-dir) { filter: blur(7px); }
 html.private #view-archive :is(#ar-dir, #ar-q) { -webkit-text-security: disc; }
 @media (max-width: 900px) { .ar-cols { grid-template-columns: minmax(0, 1fr); } }
 #view-archive :is(input:not([type="checkbox"]), select) { border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; background: var(--surface-2); color: var(--text); font-size: 14px; font-weight: normal; }

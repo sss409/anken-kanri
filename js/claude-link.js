@@ -245,7 +245,7 @@ function applyClaudePatches(data, patches, doneIds, now = new Date().toISOString
           if (d === 'set') {
             next = linkSet(next, path, c.after, !!c.remove);
             set.push(name);
-            if (path[0] === 'clientLinks' && path[1]) iconClients.add(path[1]);
+            if ((path[0] === 'clientLinks' || path[0] === 'clientIconFrom') && path[1]) iconClients.add(path[1]);
           } else if (d === 'keep') kept.push(name);
         }
         if (set.length) {
@@ -391,7 +391,7 @@ async function claudeExchange(merged) {
   const patches = Array.isArray(inbox?.patches) ? inbox.patches : [];
   const device = deviceInfo();
   const { data, results, changed, iconClients } = applyClaudePatches(merged, patches, doneIds);
-  // YouTube・X のリンクを Claude が変えたクライアントは、取り込んだ後にアプリがアイコンを取り直す
+  // リンクか「アイコンに使う所」を Claude が変えたクライアントは、取り込んだ後にアプリがアイコンを取り直す
   for (const c of iconClients) Link.iconQueue.add(c);
   for (const r of results) {
     r.device = device;

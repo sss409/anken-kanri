@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.46.0';
+const APP_VERSION = '0.47.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -13,8 +13,8 @@ const state = {
   worklogs: new Map(), // 作業枠の記録 id → { id, date, kind, projectId, isBreak, memo, startAt, endAt, … }（work.js）
   settings: null,      // 請求書の設定 { myName, bank, note, addressees: { クライアント: 宛名 }, updatedAt }
   tab: 'list',
-  clientFilter: '',    // クライアント別タブで絞り込むクライアント（空ならすべて）
-  // クライアント別タブの期間（請求月で数える）：all＝全期間、month＝1か月、range＝from〜to
+  clientFilter: '',    // クライアントタブで絞り込むクライアント（空ならすべて）
+  // クライアントタブの期間（請求月で数える）：all＝全期間、month＝1か月、range＝from〜to
   period: { mode: 'all', month: monthOf(todayStr()), from: shiftMonth(monthOf(todayStr()), -2), to: monthOf(todayStr()) },
   editorFilter: null,  // 案件タブで絞り込む編集者（null＝すべて、''＝自分で編集する案件）
   editingId: null,
@@ -173,7 +173,7 @@ function bindPeers() {
   });
 }
 
-// Claude が YouTube・X のリンクを変えたクライアントのアイコンを取り直す（取り込んだ後に 1 回）
+// Claude が YouTube・X・Twitch のリンクやアイコンに使う所を変えたクライアントのアイコンを取り直す（取り込んだ後に 1 回）
 async function refreshQueuedIcons() {
   if (typeof Link === 'undefined' || !Link.iconQueue?.size) return;
   const names = [...Link.iconQueue];
@@ -181,7 +181,7 @@ async function refreshQueuedIcons() {
   for (const name of names) {
     const r = await updateClientIcon(name);
     linkLog(r.ok ? 'info' : 'warn', r.cleared ? `「${name}」のアイコンを外しました`
-      : r.ok ? `「${name}」のアイコンを${r.from === 'youtube' ? 'YouTube' : 'X'}から取り直しました`
+      : r.ok ? `「${name}」のアイコンを ${SOCIAL[r.from]} から取り直しました`
         : `「${name}」のアイコンを取り直せませんでした：${r.error}`);
   }
   if (state.tab === 'prices') refreshPriceList();
@@ -202,8 +202,16 @@ function compareClients(a, b) {
 }
 const hasClientOrder = () => (state.settings?.clientOrder ?? []).length > 0;
 
-// ---------- クライアントのアイコン（YouTube・X のリンクから取る） ----------
-// リンクは settings.clientLinks、取ったアイコンは小さくして settings.clientIcons に入れる（同期され、圏外でも出る）
+// ---------- クライアントのアイコン（YouTube・X・Twitch のリンクから取る） ----------
+// リンクは settings.clientLinks、アイコンに使う所は settings.clientIconFrom、
+// 取ったアイコンは小さくして settings.clientIcons に入れる（同期され、圏外でも出る）
+const SOCIAL = { youtube: 'YouTube', x: 'X', twitch: 'Twitch' };
+const SOCIAL_HINT = {
+  youtube: 'YouTube のチャンネルのリンク（youtube.com/@… など）を入れてください',
+  x: 'X のアカウントのリンク（x.com/… など）を入れてください',
+  twitch: 'Twitch のチャンネルのリンク（twitch.tv/… など）を入れてください',
+};
+const SOCIAL_PLACEHOLDER = { youtube: 'https://www.youtube.com/@…', x: 'https://x.com/…', twitch: 'https://www.twitch.tv/…' };
 const clientLinks = (name) => state.settings?.clientLinks?.[name] ?? {};
 const clientIconSrc = (name) => state.settings?.clientIcons?.[name]?.src ?? '';
 const clientIconHtml = (name, cls = '') => (clientIconSrc(name)
@@ -211,7 +219,7 @@ const clientIconHtml = (name, cls = '') => (clientIconSrc(name)
 
 // リンクからアカウントを読む。読めなければ null
 // YouTube：youtube.com/@名前・/channel/UC…・/c/名前・/user/名前（「@名前」だけでも可）
-// X：x.com/名前・twitter.com/名前（「@名前」だけは YouTube と区別できないので不可）
+// X：x.com/名前・twitter.com/名前、Twitch：twitch.tv/名前（「@名前」だけは YouTube と区別できないので不可）
 function parseSocial(type, raw) {
   const text = (raw ?? '').trim();
   if (!text) return null;
@@ -226,13 +234,34 @@ function parseSocial(type, raw) {
   }
   if (type === 'x' && /^(x|twitter)\.com$/.test(host) && parts.length
     && !['home', 'i', 'intent', 'search', 'explore', 'hashtag', 'share'].includes(parts[0])) return parts[0].replace(/^@/, '');
+  if (type === 'twitch' && host === 'twitch.tv' && /^\w{2,25}$/.test(parts[0] ?? '')
+    && !['videos', 'directory', 'downloads', 'p', 'settings', 'search', 'subscriptions', 'wallet', 'jobs', 'turbo'].includes(parts[0].toLowerCase())) return parts[0].toLowerCase();
   return null;
 }
 
-// unavatar.io でアイコンを取り、96px の四角に切り抜いて JPEG の文字列にする（見つからなければ例外）
-async function fetchIcon(type, id) {
-  const res = await fetch(`https://unavatar.io/${type}/${encodeURIComponent(id)}?fallback=false`);
-  if (!res.ok) throw new Error(res.status === 404 ? 'アカウントが見つかりませんでした' : `取得できませんでした（${res.status}）`);
+// 取ったアイコンの控え（この端末だけ・30 日）。unavatar.io は 1 日に使える回数が少ないので、同じ物を何度も聞かない
+const ICON_CACHE_DAYS = 30;
+const ICON_CACHE_MAX = 60;
+function iconCache() {
+  try { return JSON.parse(prefGet('iconCache', '{}')) || {}; } catch { return {}; }
+}
+function cachedIcon(type, id) {
+  const hit = iconCache()[`${type}/${id}`];
+  return hit && Date.now() - hit.at < ICON_CACHE_DAYS * 86400_000 ? hit.src : '';
+}
+function keepIcon(type, id, src) {
+  const all = { ...iconCache(), [`${type}/${id}`]: { src, at: Date.now() } };
+  const newest = Object.entries(all).sort((a, b) => b[1].at - a[1].at).slice(0, ICON_CACHE_MAX);
+  prefSet('iconCache', JSON.stringify(Object.fromEntries(newest)));
+}
+
+// 画像を読み、96px の四角に切り抜いて JPEG の文字列にする
+async function squareIcon(url) {
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(res.status === 404 ? 'アカウントが見つかりませんでした'
+      : res.status === 429 ? '今日アイコンを取れる回数の上限になりました。時間をおいて試してください' : `取得できませんでした（${res.status}）`);
+  }
   const bitmap = await createImageBitmap(await res.blob());
   const size = 96;
   const canvas = document.createElement('canvas');
@@ -243,12 +272,36 @@ async function fetchIcon(type, id) {
   return canvas.toDataURL('image/jpeg', 0.85);
 }
 
-// リンクを保存して、アイコンを取り直す（YouTube を先に、取れなければ X）
-async function updateClientIcon(name) {
+// アイコンを取る。avatar（名前検索で分かった画像の URL）→ 控え → PC の配信サーバー → unavatar.io の順（見つからなければ例外）
+async function fetchIcon(type, id, { avatar = '', fresh = false } = {}) {
+  if (!avatar && !fresh) {
+    const hit = cachedIcon(type, id);
+    if (hit) return hit;
+  }
+  let src = '';
+  const direct = avatar || await Archive.avatarOf(type, id);
+  if (direct) { try { src = await squareIcon(direct); } catch { /* 下で取り直す */ } }
+  src ||= await squareIcon(`https://unavatar.io/${type}/${encodeURIComponent(id)}?fallback=false`);
+  keepIcon(type, id, src);
+  return src;
+}
+
+// アイコンを取る順：選んだ所 → YouTube → X → Twitch（リンクのある物だけ）
+function iconSources(name) {
   const links = clientLinks(name);
-  const tries = [['youtube', parseSocial('youtube', links.youtube)], ['x', parseSocial('x', links.x)]].filter(([, id]) => id);
-  const icons = { ...(state.settings?.clientIcons ?? {}) };
+  return [...new Set([state.settings?.clientIconFrom?.[name], ...Object.keys(SOCIAL)])]
+    .filter((type) => SOCIAL[type]).map((type) => [type, parseSocial(type, links[type])]).filter(([, id]) => id);
+}
+
+const putClientIcon = (name, type, src, more = {}) => updateSettings({
+  ...more, clientIcons: { ...(state.settings?.clientIcons ?? {}), [name]: { src, from: type, at: nowIso() } },
+});
+
+// アイコンを取り直す（先頭の所で取れなければ次の所）。got は取り直す時の { 鍵: { avatar, fresh } }
+async function updateClientIcon(name, got = {}) {
+  const tries = iconSources(name);
   if (!tries.length) {
+    const icons = { ...(state.settings?.clientIcons ?? {}) };
     delete icons[name];
     updateSettings({ clientIcons: icons });
     return { ok: true, cleared: true };
@@ -256,8 +309,7 @@ async function updateClientIcon(name) {
   let lastError = null;
   for (const [type, id] of tries) {
     try {
-      const src = await fetchIcon(type, id);
-      updateSettings({ clientIcons: { ...(state.settings?.clientIcons ?? {}), [name]: { src, from: type, at: nowIso() } } });
+      putClientIcon(name, type, await fetchIcon(type, id, got[type]));
       return { ok: true, from: type };
     } catch (e) {
       lastError = e;
@@ -266,23 +318,40 @@ async function updateClientIcon(name) {
   return { ok: false, error: lastError?.message ?? '取得できませんでした' };
 }
 
-// YouTube・X のリンクを入れた時：確かめて保存し、アイコンを取り直して知らせる（単価タブと案件の詳細から使う）
-async function saveClientLink(name, key, value) {
+// リンクを入れた時：確かめて保存し、今のアイコンに関わる時だけ取り直して知らせる（単価タブ・案件の詳細・クライアントの設定から使う）
+async function saveClientLink(name, key, value, avatar = '') {
   if (value && !parseSocial(key, value)) {
-    showToast(key === 'youtube'
-      ? 'YouTube のチャンネルのリンク（youtube.com/@… など）を入れてください'
-      : 'X のアカウントのリンク（x.com/… など）を入れてください', null);
+    showToast(SOCIAL_HINT[key], null);
     return false;
   }
   const links = { ...(state.settings?.clientLinks ?? {}) };
   links[name] = { ...(links[name] ?? {}), [key]: value };
   updateSettings({ clientLinks: links });
+  const now = state.settings?.clientIcons?.[name];
+  if (now?.src && now.from !== key && iconSources(name)[0]?.[0] !== key) {
+    showToast(`「${name}」の ${SOCIAL[key]} のリンクを${value ? '保存しました' : '外しました'}`, null);
+    return true;
+  }
   showToast('アイコンを取得しています…', null);
-  const r = await updateClientIcon(name);
+  const r = await updateClientIcon(name, { [key]: { avatar, fresh: true } });
   showToast(r.cleared ? `「${name}」のアイコンを外しました`
-    : r.ok ? `「${name}」のアイコンを${r.from === 'youtube' ? 'YouTube' : 'X'}から取得しました`
-      : `「${name}」のアイコンを取得できませんでした：${r.error}`, null);
+    : r.ok ? `「${name}」のアイコンを ${SOCIAL[r.from]} から取得しました`
+      : `リンクは保存しました。「${name}」のアイコンは取得できませんでした：${r.error}`, null);
   return true;
+}
+
+// アイコンに使う所を選ぶ。取れなかった時は今のアイコンのまま
+async function chooseClientIcon(name, type) {
+  const id = parseSocial(type, clientLinks(name)[type]);
+  if (!id) return;
+  showToast('アイコンを取得しています…', null);
+  try {
+    const src = await fetchIcon(type, id);
+    putClientIcon(name, type, src, { clientIconFrom: { ...(state.settings?.clientIconFrom ?? {}), [name]: type } });
+    showToast(`「${name}」のアイコンを ${SOCIAL[type]} にしました`, null);
+  } catch (e) {
+    showToast(`${SOCIAL[type]} のアイコンを取得できませんでした：${e.message}`, null);
+  }
 }
 
 // ---------- ディレクター機能（担当編集者・委託費・純利益） ----------
@@ -424,6 +493,7 @@ function renderAll() {
   if (state.tab === 'director') renderDirector();
   if (state.tab === 'work') renderWork();
   if (state.tab === 'archive') Archive.render();
+  ClientSetup.refresh();
   // 記録している間は、どのタブにいてもタブの印と上の帯で分かるように
   $('tabs').querySelector('[data-tab="work"]')?.classList.toggle('running', !!workRunning());
   renderWorkStrip();
@@ -1050,7 +1120,7 @@ function projectRow(p, { mode }) {
     <div class="project-row ${state.editingId === p.id ? 'is-editing' : ''}" data-detail="${p.id}" style="${clientStyle(p.client)}">
       ${left}
       <div class="main with-icon">
-        ${clientIconHtml(p.client, 'row') || `<span class="client-icon row noimg" title="単価タブか案件の詳細で YouTube・X のリンクを入れるとアイコンが出ます">${esc([...p.client][0] ?? '')}</span>`}
+        ${clientIconHtml(p.client, 'row') || `<span class="client-icon row noimg" title="クライアントタブの「設定」で YouTube・X・Twitch のリンクを入れるとアイコンが出ます">${esc([...p.client][0] ?? '')}</span>`}
         <div class="main-text">
         <div class="tags">
           <span class="client-chip">${esc(p.client)}</span>
@@ -1113,16 +1183,17 @@ function projectCard(p) {
     </div>`;
 }
 
-// 案件の詳細のアイコンの設定：YouTube か X のリンクを入れると取る（単価タブの欄と同じ値）
+// 案件の詳細のアイコンの設定：リンクを入れると取る（単価タブ・クライアントの設定の欄と同じ値）
 function clientIconForm(name) {
   const now = clientIconHtml(name, 'pd-icon') || `<span class="client-icon pd-icon noimg">${esc([...name][0] ?? '')}</span>`;
-  const field = (key, label, ph) => `<label class="pd-link"><span class="pr-label">${label}</span>
-    <input type="url" inputmode="url" data-detail-link-key="${key}" value="${esc(clientLinks(name)[key] ?? '')}" placeholder="${ph}"></label>`;
+  const field = (key) => `<label class="pd-link"><span class="pr-label">${SOCIAL[key]} のリンク</span>
+    <input type="url" inputmode="url" data-detail-link-key="${key}" value="${esc(clientLinks(name)[key] ?? '')}" placeholder="${SOCIAL_PLACEHOLDER[key]}"></label>`;
   return `<div class="pd-icon-form" data-icon-client="${esc(name)}">
     ${now}
-    <div class="pd-icon-fields">${field('youtube', 'YouTube のリンク', 'https://www.youtube.com/@…')}${field('x', 'X のリンク', 'https://x.com/…')}</div>
+    <div class="pd-icon-fields">${Object.keys(SOCIAL).map(field).join('')}</div>
   </div>
-  <p class="muted pd-icon-note">「${esc(name)}」の全部の案件で同じアイコンになります（単価タブの欄と同じ）</p>`;
+  <p class="muted pd-icon-note"><button type="button" class="small" data-client-setup="${esc(name)}">名前で探す・アイコンを選ぶ</button>
+    「${esc(name)}」の全部の案件で同じアイコンになります</p>`;
 }
 
 // 案件の詳細（0.34.0）：一覧の行・カードの何も無い所を押すと、全画面で全部の項目を出す
@@ -1319,7 +1390,7 @@ async function markUndone(id) {
   if (p) await upsert({ ...p, status: 'active', completedAt: null });
 }
 
-// ---------- クライアント別 ----------
+// ---------- クライアント ----------
 
 // 期間に入る案件か（請求月で数える）
 function inPeriod(p) {
@@ -1371,14 +1442,14 @@ function bindPeriod() {
 
 function renderClients() {
   renderPeriodBar();
-  const names = clientNames();
+  const names = priceClientNames(); // 案件がまだ無いクライアントも、選べば設定できる
   if (state.clientFilter && !names.includes(state.clientFilter)) state.clientFilter = '';
   $('client-filter').innerHTML = [['', 'すべて'], ...names.map((n) => [n, n])].map(([v, label]) =>
     `<button class="filter-chip ${state.clientFilter === v ? 'active' : ''}" data-client-filter="${esc(v)}"
       ${v ? `style="${clientStyle(v)}"` : ''}>${esc(label)}</button>`).join('');
 
   if (!names.length) {
-    $('client-groups').innerHTML = '<p class="empty">まだ案件がありません。案件タブから追加してください。</p>';
+    $('client-groups').innerHTML = '<p class="empty">まだクライアントがありません。案件を追加するか、単価タブで追加してください。</p>';
     return;
   }
   const today = todayStr();
@@ -1420,6 +1491,7 @@ function renderClients() {
             ${unbilled ? `<span class="bill-state none">未請求 ${yen(unbilled)}</span>` : ''}
             ${waiting ? `<span class="bill-state wait">入金待ち ${yen(waiting)}</span>` : ''}
           </div>
+          <button type="button" class="small client-setup-btn" data-client-setup="${esc(client)}">設定</button>
         </header>
         <div class="client-columns">
           <div>
@@ -2072,7 +2144,7 @@ function renderPriceList() {
     return `
       <div class="price-row" data-price-client="${esc(name)}" style="${clientStyle(name)}">
         <div class="pr-name">
-          <span class="pr-title">${clientIconHtml(name) || `<span class="client-icon noimg" title="YouTube か X のリンクを入れるとアイコンが出ます">${esc([...name][0] ?? '')}</span>`}<span class="client-chip">${esc(name)}</span></span>
+          <span class="pr-title">${clientIconHtml(name) || `<span class="client-icon noimg" title="YouTube・X・Twitch のリンクを入れるとアイコンが出ます">${esc([...name][0] ?? '')}</span>`}<span class="client-chip">${esc(name)}</span></span>
           <small class="muted">${count ? `案件 ${count}件` : '案件なし'}</small>
           <div class="pr-tools">
             <label class="color-pick" title="色を変える"><input type="color" data-client-color value="${isHexColor(color) ? color : hueToHex(color)}" aria-label="${esc(name)}の色"></label>
@@ -2091,12 +2163,10 @@ function renderPriceList() {
           ${yenInput(cp, 'feeShort', '委託 ショート（円/本）')}
           ${yenInput(cp, 'feeLong', '委託 ロング（円/本）')}
           ${yenInput(cp, 'feeLongMin', '委託 ロング（円/分）')}
-          <label class="pr-cell pr-link"><span class="pr-label">YouTube のリンク</span>
-            <input type="url" inputmode="url" data-link-key="youtube" value="${esc(clientLinks(name).youtube ?? '')}" placeholder="https://www.youtube.com/@…">
-          </label>
-          <label class="pr-cell pr-link"><span class="pr-label">X のリンク</span>
-            <input type="url" inputmode="url" data-link-key="x" value="${esc(clientLinks(name).x ?? '')}" placeholder="https://x.com/…">
-          </label>
+          <div class="pr-links">${Object.keys(SOCIAL).map((key) => `<label class="pr-cell pr-link"><span class="pr-label">${SOCIAL[key]} のリンク</span>
+            <input type="url" inputmode="url" data-link-key="${key}" value="${esc(clientLinks(name)[key] ?? '')}" placeholder="${SOCIAL_PLACEHOLDER[key]}">
+          </label>`).join('')}
+          <button type="button" class="small" data-client-setup="${esc(name)}">名前で探す・アイコンを選ぶ</button></div>
           ${billingRuleHtml(name)}
         </div>
         <button type="button" class="ghost icon-btn pr-clear" data-price-clear ${hasAny ? '' : 'disabled'}
@@ -2169,7 +2239,7 @@ function bindPrices() {
       by: box.querySelector('[data-billing-by]').value, titleMonth: box.querySelector('[data-billing-title]').checked,
     });
   });
-  // YouTube・X のリンク：入れたら保存して、アイコンを取り直す
+  // YouTube・X・Twitch のリンク：入れたら保存して、アイコンを取り直す
   $('price-list').addEventListener('change', async (e) => {
     const input = e.target.closest('[data-link-key]');
     if (!input) return;
@@ -2515,6 +2585,8 @@ function bindGlobal() {
     if (pub) { handlePublish(pub); return; }
     const od = e.target.closest('[data-open-detail]');
     if (od) { openDetail(od.dataset.openDetail); return; }
+    const cs = e.target.closest('[data-client-setup]');
+    if (cs) { ClientSetup.open(cs.dataset.clientSetup); return; }
     const t = e.target.closest('[data-open-file],[data-copy-path],[data-make-invoice],[data-project-invoice],[data-project-paid],[data-stage],[data-done],[data-undone],[data-edit],[data-inv],[data-bill-month],[data-client-filter],[data-editor-filter]');
     if (!t) {
       // 行・カードの何も無い所（ボタンやリンクの外）を押したら詳細を開く
@@ -2719,6 +2791,7 @@ async function init() {
   bindEditorList();
   bindWork();
   Archive.init();
+  ClientSetup.init();
   resetForm();
   state.settings = loadSettingsLocal();
   state.projects = await loadAll();

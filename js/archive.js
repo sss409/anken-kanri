@@ -6,7 +6,7 @@
 
 const Archive = (() => {
   const C = ArchiveCore;
-  const NEED_VERSION = '1.2.0';          // クリップ・範囲・盛り上がりの口がある版
+  const NEED_VERSION = '1.3.0';          // 名前検索（X も）とフォルダ選びの口がある版
   const DEFAULT_DIR = 'E:\\Video\\downloads';
   const LIST_STEP = 30;                  // 一度に並べる数（クリップは 1,000 件を超える事がある）
   const PAGE = 10;                       // 配信の一覧を一度に取る数
@@ -28,6 +28,7 @@ const Archive = (() => {
   let jobSeq = 0;
   let running = false;
   let hlTimer = null;
+  let autoClient = null;   // 開いたチャンネルから自動で選んだクライアント（手で選んだ物は prefs の archiveClient）
 
   const base = () => `http://localhost:${Number(prefGet('archivePort', '')) || 8098}`;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -76,6 +77,7 @@ const Archive = (() => {
   function setServer(s) {
     server.state = s;
     renderServer();
+    ClientSetup.onServer();
   }
 
   // 受け口（tools/open-file）に頼んでサーバーを起こす。古い版なら、手が空いている時だけ入れ替わる
@@ -109,22 +111,57 @@ const Archive = (() => {
     ask: ['PC の配信サーバーにつなぎます', 'ボタンを押すと、ブラウザが「このデバイス上のアプリ」への許可を聞きます。許可すると、次からは聞かれません。', 'connect', 'つなぐ'],
     denied: ['ブラウザが、この PC のアプリへのアクセスを止めています', 'アドレス欄の左のアイコンを押し、「このデバイス上のアプリ」（ローカル ネットワーク）を許可に変えてから、もう一度つないでください。', 'connect', 'もう一度つなぐ'],
     off: ['配信サーバーが動いていません', '動画を取る仕事は、この PC で動く Archive Downloader のサーバーがします。', 'start', '起動する'],
-    old: ['配信サーバーが古い版のままです', 'クリップ・範囲・盛り上がりを使うには、新しい版に入れ替えます。', 'start', '新しくする'],
+    old: ['配信サーバーが古い版のままです', '名前検索とフォルダ選びを使うには、新しい版に入れ替えます。', 'start', '新しくする'],
   };
 
   function renderServer() {
     const s = server.state;
     if (s === 'ok') server.error = '';
     $('ar-server').textContent = s === 'ok' ? `PC とつながっています（v${server.version}）` : '';
-    const setup = SETUP[s];
-    $('ar-setup').hidden = !setup;
+    $('ar-setup').hidden = !SETUP[s];
     $('ar-main').hidden = s !== 'ok';
-    if (!setup) return;
+    $('ar-setup').innerHTML = setupHtml();
+  }
+
+  // つながっていない時の案内（クライアントの設定でも使う）。つながっていれば空
+  function setupHtml() {
+    const setup = SETUP[server.state];
+    if (!setup) return '';
     const [title, text, act, label] = setup;
-    $('ar-setup').innerHTML = `<h3>${title}</h3><p class="muted">${text}</p>
+    return `<h3>${title}</h3><p class="muted">${text}</p>
       ${server.error ? `<p class="ar-warn">${esc(server.error)}</p>` : ''}
       ${act ? `<div class="ar-btns"><button type="button" class="primary" data-ar="${act}">${label}</button>
         ${act === 'start' ? '<button type="button" data-ar="connect">つなぎ直す</button>' : ''}</div>` : ''}`;
+  }
+
+  const isReady = () => server.state === 'ok';
+
+  // アカウント本人のアイコンの URL。分からなければ ''（app.js の fetchIcon から）
+  async function avatarOf(type, id) {
+    if (!isReady() || type === 'x' || /^UC[\w-]{22}$/.test(id)) return '';
+    try {
+      const { channels = [] } = await call('/channels', { keyword: id, platform: type }, 20000);
+      const key = id.replace(/^@/, '').toLowerCase();
+      return channels.find((c) => (c.handle || '').replace(/^@/, '').toLowerCase() === key)?.avatar || '';
+    } catch { return ''; }
+  }
+
+  // エクスプローラーのフォルダ選びを出し、選んだパスを返す。選ばなければ ''
+  async function pickFolder(start, title) {
+    showToast('フォルダを選ぶ画面を開いています…', null);
+    try {
+      const { id } = await call('/pick-folder', { start, title }, 10000);
+      for (;;) {
+        await sleep(500);
+        const st = await call(`/pick-folder?id=${id}`, null, 10000);
+        if (st.status === 'open') continue;
+        if (st.status === 'error') throw new Error(st.error);
+        return st.status === 'done' ? st.path : '';
+      }
+    } catch (e) {
+      showToast(`フォルダを選べませんでした：${errText(e)}`, null);
+      return '';
+    }
   }
 
   // ---------- 探す ----------
@@ -141,12 +178,15 @@ const Archive = (() => {
     renderChips();
   }
 
-  // すぐ選べるチャンネル：前に見た物と、単価タブに YouTube のリンクを入れたクライアント
+  // すぐ選べるチャンネル：前に見た物と、YouTube・Twitch のリンクを入れたクライアント
   function quickChannels() {
     const list = recents();
     for (const name of Object.keys(state.settings?.clientLinks ?? {})) {
-      const c = { platform: 'youtube', handle: parseSocial('youtube', clientLinks(name).youtube) ?? '', name };
-      if (c.handle.startsWith('@') && !list.some((r) => sameChannel(r, c))) list.push(c);
+      for (const platform of ['twitch', 'youtube']) {
+        const c = { platform, handle: parseSocial(platform, clientLinks(name)[platform]) ?? '', name };
+        const ok = platform === 'twitch' ? c.handle : c.handle.startsWith('@');
+        if (ok && !list.some((r) => sameChannel(r, c))) list.push(c);
+      }
     }
     return list;
   }
@@ -162,7 +202,7 @@ const Archive = (() => {
     const my = ++searchNo;
     const hit = C.parseUrl(text);
     if (hit?.kind === 'video') { openScene(hit); return; }
-    if (hit?.kind === 'clip') { addJob({ url: hit.url, title: `クリップ ${hit.id}`, detail: '', folder: folderFor('') }); return; }
+    if (hit?.kind === 'clip') { addJob({ url: hit.url, title: `クリップ ${hit.id}`, detail: '', folder: folderFor('', pickedClient()) }); return; }
     if (hit) { openChannel({ platform: hit.platform, handle: hit.id }); return; }
     if (/^https?:/i.test(text)) { showToast('YouTube か Twitch の URL を入れてください', null); return; }
     const platform = $('ar-platform').value;
@@ -198,6 +238,7 @@ const Archive = (() => {
     };
     $('ar-platform').value = c.platform;
     remember(channel);
+    setAutoClient(channel);
     loadVideos();
   }
 
@@ -347,12 +388,14 @@ const Archive = (() => {
     renderSceneList();
     if (range) setPick(range);
     if (channel?.tab === 'videos') renderList();
+    setAutoClient({ platform: s.platform, handle: v.handle, name: s.channel });
     $('ar-detail').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     loadInfo(s);
     if (twitch) loadSceneClips(s);
   }
 
   async function loadInfo(s) {
+    const known = !!s.channel; // チャンネルの一覧から開いた物は、もうクライアントが決まっている
     try {
       const info = await call('/info', { url: s.url });
       Object.assign(s, {
@@ -364,6 +407,7 @@ const Archive = (() => {
       s.infoError = `動画の情報を取れませんでした：${errText(e)}`;
     }
     if (s !== scene) return;
+    if (!known) setAutoClient({ platform: s.platform, name: s.channel });
     renderHead();
     renderLine();
   }
@@ -508,7 +552,31 @@ const Archive = (() => {
 
   const splitOn = () => prefGet('archiveSplit', '1') === '1';
   const saveDir = () => prefGet('archiveDir', '') || DEFAULT_DIR;
-  const folderFor = (name) => C.saveFolder(saveDir(), splitOn() ? name : '');
+  const saveKind = () => (prefGet('archiveKind', 'short') === 'long' ? 'long' : 'short');
+  const pickedClient = () => { const n = prefGet('archiveClient', ''); return priceClientNames().includes(n) ? n : ''; };
+  const saveClient = () => autoClient ?? pickedClient();
+  // 保存先：クライアントと動画の種類で決めたフォルダ。無ければ、いつもの保存先（チャンネルごとに分ける）
+  const folderFor = (name, client = saveClient()) => (client && ClientSetup.folderOf(client, saveKind()))
+    || C.saveFolder(saveDir(), splitOn() ? name : '');
+
+  // 開いたチャンネルが、クライアントのリンクか名前と合えばそのクライアントにする。合わなければ手で選んだ物に戻す
+  function setAutoClient({ platform, handle, name }) {
+    const plain = (t) => (t ?? '').replace(/^@/, '').trim().toLowerCase();
+    const isIt = (client) => (handle && plain(parseSocial(platform, clientLinks(client)[platform])) === plain(handle))
+      || (name && plain(client) === plain(name));
+    autoClient = priceClientNames().find(isIt) ?? null;
+    renderSaveDir();
+  }
+
+  async function pickDir() {
+    const client = saveClient();
+    if (client) { await ClientSetup.pickFolder(client, saveKind()); renderSaveDir(); return; }
+    const path = await pickFolder(saveDir(), '配信の素材の保存先');
+    if (!path) return;
+    prefSet('archiveDir', C.saveFolder(path, ''));
+    renderSaveDir();
+  }
+
   const parentOf = (path) => path.replace(/[\\/][^\\/]*$/, '');
 
   // 保存先の候補：いつもの場所と、進行中の案件の .prproj があるフォルダ
@@ -521,6 +589,18 @@ const Archive = (() => {
     $('ar-dirs').innerHTML = [...dirs].map(([d, t]) => `<option value="${esc(d)}">${esc(t)}</option>`).join('');
     if (document.activeElement !== $('ar-dir')) $('ar-dir').value = saveDir();
     $('ar-split').checked = splitOn();
+    const client = saveClient();
+    const kind = saveKind();
+    const folder = client && ClientSetup.folderOf(client, kind);
+    $('ar-client').innerHTML = `<option value="">決めない</option>${priceClientNames().map((n) => `<option ${n === client ? 'selected' : ''}>${esc(n)}</option>`).join('')}`;
+    $('ar-kind').hidden = !client;
+    $('ar-kind').querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.kind === kind));
+    $('ar-for-note').hidden = !client || !!folder;
+    $('ar-for-note').textContent = `${ClientSetup.KINDS[kind]}の保存先はまだ決めていません。今は下の保存先に入ります。`;
+    $('ar-folder').hidden = !folder;
+    $('ar-folder').textContent = folder;
+    $('ar-dir-field').hidden = $('ar-split-row').hidden = !!folder;
+    $('ar-pick-dir').textContent = folder ? '変える' : 'フォルダを選ぶ';
   }
 
   function addJob(job) {
@@ -649,18 +729,20 @@ const Archive = (() => {
   const ACTS = {
     connect: () => connect(true),
     start: startServer,
+    kind: ({ b }) => { prefSet('archiveKind', b.dataset.kind); renderSaveDir(); },
+    'pick-dir': pickDir,
     quick: ({ i }) => openChannel(quickChannels()[i]),
     pick: ({ i }) => openChannel(picker[i]),
     tab: ({ b }) => {
       channel.tab = b.dataset.tab;
       if (channel.tab === 'clips' && !channel.clips) loadChannelClips(); else renderList();
     },
-    video: ({ i }) => openScene({ ...channel.videos[i], platform: channel.platform, url: videoUrl(channel, channel.videos[i]), channel: channel.name }),
+    video: ({ i }) => openScene({ ...channel.videos[i], platform: channel.platform, url: videoUrl(channel, channel.videos[i]), channel: channel.name, handle: channel.handle }),
     'more-videos': loadVideos,
     'more-clips': () => { channel.clips.shown += LIST_STEP; renderList(); },
     'more-scene': () => { scene.shown += LIST_STEP; renderSceneList(); },
     'clip-open': ({ clip }) => openScene({
-      platform: 'twitch', id: plainId(clip.videoId), url: `https://www.twitch.tv/videos/${plainId(clip.videoId)}`, title: clip.videoTitle, channel: channel.name,
+      platform: 'twitch', id: plainId(clip.videoId), url: `https://www.twitch.tv/videos/${plainId(clip.videoId)}`, title: clip.videoTitle, channel: channel.name, handle: channel.handle,
     }, around(clip, 0)),
     'clip-range': ({ clip }) => setPick(around(clip, scene.duration)),
     'clip-save': ({ clip, b }) => addJob({
@@ -708,6 +790,10 @@ const Archive = (() => {
       if (t.value.trim() && !C.isFolderPath(t.value)) showToast('保存先は E:\\Video のように、ドライブから入れてください', null);
       else prefSet('archiveDir', C.saveFolder(t.value, ''));
       t.value = saveDir();
+    } else if (t.id === 'ar-client') {
+      autoClient = null;
+      prefSet('archiveClient', t.value);
+      renderSaveDir();
     } else if (t.id === 'ar-split') {
       prefSet('archiveSplit', t.checked ? '1' : '0');
     } else if (t.id === 'ar-platform') {
@@ -745,8 +831,10 @@ const Archive = (() => {
   function render() {
     renderChips();
     renderSaveDir();
-    if (server.state === 'unknown') connect();
+    ready();
   }
 
-  return { init, render };
+  const ready = () => { if (server.state === 'unknown') connect(); };
+
+  return { init, render, ready, isReady, setupHtml, act: (key) => ACTS[key]({}), request: call, errText, avatarOf, pickFolder };
 })();

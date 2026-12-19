@@ -307,6 +307,21 @@ def main():
     app()
     check('並びを変える', appdata()['settings']['clientOrder'][0] == 'サンプル客B', appdata()['settings'].get('clientOrder'))
 
+    # Twitch のリンクと、アイコンに使う所（0.47.0〜）
+    os.environ['FAKE_APP_VERSION'] = '0.46.0'; app(); del os.environ['FAKE_APP_VERSION']
+    rc, out = claude('price', 'サンプル客A', '--twitch', 'https://www.twitch.tv/example')
+    check('アプリが 0.47.0 より前なら Twitch を書かない', rc == 1 and '0.47.0' in out, out)
+    app()
+    rc, out = claude('price', 'サンプル客A', '--icon', 'twitch')
+    check('リンクの無い所はアイコンにできない', rc != 0 and 'リンクがありません' in out, out)
+    rc, out = claude('price', 'サンプル客A', '--twitch', 'https://www.twitch.tv/directory')
+    check('チャンネルでない Twitch のリンクは断る', rc != 0, out)
+    claude('price', 'サンプル客A', '--twitch', 'https://www.twitch.tv/example', '--icon', 'twitch')
+    out = app()
+    st = appdata()['settings']
+    check('Twitch のリンクとアイコンに使う所', st['clientLinks']['サンプル客A'] == {'x': 'https://x.com/example', 'twitch': 'https://www.twitch.tv/example'}
+          and st['clientIconFrom'] == {'サンプル客A': 'twitch'}, out)
+
     # クライアントの色：#rrggbb はそのままの色、「なし」で元の色
     rc, out = claude('price', 'サンプル客A', '--color', '#1A2B3C')
     app()

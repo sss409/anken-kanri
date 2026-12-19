@@ -87,4 +87,16 @@ eq(C.formatDay('20261201'), '2026/12/01');
 eq(C.formatDay(new Date(2026, 11, 1, 9).getTime() / 1000), '2026/12/01');
 eq(C.formatDay(''), '');
 
+// クライアントのリンク（js/app.js の parseSocial。関数の所だけ取り出して動かす）
+const app = fs.readFileSync(path.join(__dirname, '../js/app.js'), 'utf8').replace(/\r\n/g, '\n');
+const parseSocial = vm.runInThisContext(`(${app.match(/^function parseSocial[\s\S]*?^}/m)[0]})`);
+eq(parseSocial('twitch', 'https://www.twitch.tv/Example_1'), 'example_1');
+eq(parseSocial('twitch', 'twitch.tv/example/videos'), 'example');
+eq(parseSocial('twitch', 'https://www.twitch.tv/videos/123'), null, '配信の URL はチャンネルではない');
+eq(parseSocial('twitch', '@example'), null, '@ID だけは YouTube と区別できない');
+eq(parseSocial('youtube', '@example'), '@example');
+eq(parseSocial('youtube', 'https://m.youtube.com/@example/shorts'), '@example');
+eq(parseSocial('x', 'https://twitter.com/example?s=20'), 'example');
+eq(parseSocial('x', 'https://x.com/home'), null);
+
 console.log(`OK ${n} 件`);

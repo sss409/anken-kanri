@@ -28,7 +28,7 @@
     <nav class="tabs" id="tabs">
       <button data-tab="list">案件</button>
       <button data-tab="work"><span class="label-long">作業枠</span><span class="label-short">作業</span></button>
-      <button data-tab="clients"><span class="label-long">クライアント別</span><span class="label-short">顧客別</span></button>
+      <button data-tab="clients">クライアント</button>
       <button data-tab="calendar">カレンダー</button>
       <button data-tab="archive" hidden>配信</button>
       <button data-tab="billing">請求</button>
@@ -82,9 +82,21 @@
           <div class="card ar-list" id="ar-list" hidden></div>
           <div class="ar-side">
             <div class="card ar-save">
-              <label class="field">保存先<input id="ar-dir" list="ar-dirs" spellcheck="false" autocomplete="off"></label>
+              <div class="ar-for">
+                <label class="field">クライアント<select id="ar-client"></select></label>
+                <div class="segmented" id="ar-kind" hidden>
+                  <button type="button" data-ar="kind" data-kind="short">ショート</button>
+                  <button type="button" data-ar="kind" data-kind="long">ロング</button>
+                </div>
+              </div>
+              <p class="muted ar-note" id="ar-for-note" hidden></p>
+              <div class="ar-dir-row">
+                <label class="field" id="ar-dir-field">保存先<input id="ar-dir" list="ar-dirs" spellcheck="false" autocomplete="off"></label>
+                <span class="ar-name ar-folder" id="ar-folder" hidden></span>
+                <button type="button" data-ar="pick-dir" id="ar-pick-dir">フォルダを選ぶ</button>
+              </div>
               <datalist id="ar-dirs"></datalist>
-              <label class="ar-split"><input type="checkbox" id="ar-split"> チャンネルごとのフォルダに分ける</label>
+              <label class="ar-split" id="ar-split-row"><input type="checkbox" id="ar-split"> チャンネルごとのフォルダに分ける</label>
               <div id="ar-jobs"></div>
             </div>
             <div class="card ar-detail" id="ar-detail" hidden></div>
@@ -139,7 +151,7 @@
       <div id="work-list"></div>
     </section>
 
-    <!-- クライアント別 -->
+    <!-- クライアント -->
     <section class="view" id="view-clients">
       <!-- 期間で絞り込む（請求月で数える）：全期間／1か月ごと／期間を指定 -->
       <div class="period-bar" id="period-bar">
@@ -786,7 +798,8 @@
           <li>同期ボタンを使えるようにするため、開いたときに Google のログイン部品を Google から読み込みます。ログインして同期を設定しない限り、データは送られません。</li>
           <li>配信元の GitHub や Google には、一般的なウェブサイトと同じく、アクセスの記録が残る場合があります。</li>
           <li>配信タブ（PC だけ）で探した名前と URL は、その PC で動く配信サーバーを通して YouTube・Twitch に送ります。表紙の画像は YouTube・Twitch から直接読みます。取った動画は PC の中だけに保存します。</li>
-          <li>単価タブでクライアントの YouTube・X のリンクを入れたときは、アイコン画像を取るために、そのアカウント名（リンクの名前の部分）だけを unavatar.io（アイコン画像を返す外部のサービス）に送ります。取ったアイコンは小さくしてこのアプリの中に保存するので、そのあとは送りません。</li>
+          <li>クライアントの設定の「名前で探す」（PC だけ）では、入れた名前を、その PC で動く配信サーバーを通して YouTube・Twitch と検索サイトの DuckDuckGo に送ります。</li>
+          <li>クライアントの YouTube・X・Twitch のリンクを入れたときは、アイコン画像を取るために、そのアカウント名（リンクの名前の部分）だけを YouTube・Twitch か unavatar.io（アイコン画像を返す外部のサービス）に送ります。取ったアイコンは小さくしてこのアプリの中に保存するので、そのあとは送りません。</li>
         </ul>
       </section>
       <section>
@@ -824,6 +837,15 @@
     </div>
   </dialog>
 
+  <!-- クライアントの設定（リンク・アイコン・保存先。0.47.0。中身は js/client-setup.js） -->
+  <dialog class="info-dialog" id="client-setup" aria-labelledby="cs-title">
+    <div class="info-head">
+      <div class="cs-title-row"><span id="cs-icon"></span><h2 id="cs-title"></h2></div>
+      <button class="ghost icon-btn" id="client-setup-close" aria-label="閉じる">✕</button>
+    </div>
+    <div class="info-body" id="cs-body"></div>
+  </dialog>
+
   <!-- 案件の詳細（一覧の行・カードを押すと全画面で開く。0.34.0。ボタンの段は見出しの下に固定 0.34.1） -->
   <dialog class="project-detail" id="project-detail" aria-labelledby="project-detail-title">
     <div class="pd-head">
@@ -849,6 +871,7 @@
   <script src="js/publish.js"></script>
   <script src="js/archive-core.js"></script>
   <script src="js/archive.js"></script>
+  <script src="js/client-setup.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
