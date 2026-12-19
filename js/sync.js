@@ -55,6 +55,8 @@ const Sync = {
   running: false,
   again: false,
   timer: null,
+  seen: {},           // 最後に同期した時の、ドライブのファイルの更新時刻 { data, inbox }（変わった時だけ同期するため）
+  watching: false,
   refreshing: null,   // 更新用の鍵で合鍵を取り直している途中の Promise
 };
 
@@ -216,10 +218,46 @@ async function initSync(hooks) {
     if (document.visibilityState !== 'visible' || !syncPref('syncEnabled')) return;
     if (hasLogin()) syncNow(); else setStatus(reloginStatus());
   });
-  // Claude 連携がオンの間は、開いている間 5 分ごとに受け箱を見る（Claude の変更が早く出るように）
+  // ドライブの更新時刻だけを見る軽い確認（0.38.0）。Claude やほかの端末の変更があった時だけ同期する
+  setInterval(() => {
+    if (document.visibilityState === 'visible' || Date.now() - (Sync.lastWatch ?? 0) >= WATCH_HIDDEN_MS) watchRemote();
+  }, WATCH_MS);
+  // Claude 連携がオンの間は、念のため開いている間 5 分ごとに同期もする（写しを新しくする）
   setInterval(() => {
     if (document.visibilityState === 'visible' && linkOn() && syncPref('syncEnabled') && hasLogin() && tokenHasFileScope()) syncNow();
   }, 5 * 60_000);
+}
+
+const WATCH_MS = 10_000;         // 画面に出ている間の確認の間隔
+const WATCH_HIDDEN_MS = 60_000;  // 裏のタブの間の確認の間隔
+
+async function modifiedTime(id) {
+  if (!id) return null;
+  return (await (await drive(`https://www.googleapis.com/drive/v3/files/${id}?fields=modifiedTime`)).json()).modifiedTime ?? null;
+}
+
+// データと受け箱の更新時刻（受け箱は Claude 連携がオンの時だけ）
+async function remoteStamps() {
+  const [data, inbox] = await Promise.all([
+    modifiedTime(Sync.fileId),
+    linkOn() && tokenHasFileScope() ? modifiedTime(Link.ids?.inbox) : null,
+  ]);
+  return { data, inbox };
+}
+
+async function watchRemote() {
+  if (Sync.watching || Sync.running || !Sync.fileId || !syncPref('syncEnabled') || !hasLogin() || !navigator.onLine) return;
+  Sync.watching = true;
+  Sync.lastWatch = Date.now();
+  try {
+    const now = await remoteStamps();
+    if (!Sync.running && (now.data !== Sync.seen.data || now.inbox !== Sync.seen.inbox)) await syncNow();
+  } catch (e) {
+    if (e instanceof AuthError) setStatus(reloginStatus());
+    else if (/ 404/.test(e.message)) await syncNow(); // ファイルが作り直された。次の同期で探し直す
+  } finally {
+    Sync.watching = false;
+  }
 }
 
 // 同期ボタン（クリックの中で呼ぶこと。ポップアップを出すため）
@@ -305,7 +343,7 @@ async function createFile(data) {
   return (await res.json()).id;
 }
 
-const updateFile = (id, data) => drive(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media`, {
+const updateFile = (id, data) => drive(`https://www.googleapis.com/upload/drive/v3/files/${id}?uploadType=media&fields=modifiedTime`, {
   method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
 });
 
@@ -317,6 +355,7 @@ async function syncNow() {
   setStatus('syncing');
   try {
     Sync.fileId ??= await findFile();
+    const seen = await remoteStamps(); // 中身を読む前の時刻（読んだ後に変わった物を見落とさない）
     const remote = Sync.fileId
       ? { ...EMPTY, ...(await (await drive(`https://www.googleapis.com/drive/v3/files/${Sync.fileId}?alt=media`)).json()) }
       : EMPTY;
@@ -340,12 +379,18 @@ async function syncNow() {
     if (!sameData(merged, local)) await Sync.hooks.applyMerged(merged);
     const payload = { app: 'anken-kanri', version: 3, savedAt: new Date().toISOString(), ...merged };
     if (!Sync.fileId) Sync.fileId = await createFile(payload);
-    else if (!sameData(merged, remote)) await updateFile(Sync.fileId, payload);
+    else if (!sameData(merged, remote)) {
+      // 読んだ後に Claude やほかの端末が書いていたら、上書きせずに読み直す（この端末の分は手元に残っている）
+      if (await modifiedTime(Sync.fileId) !== seen.data) Sync.again = true;
+      else seen.data = (await (await updateFile(Sync.fileId, payload)).json()).modifiedTime ?? null;
+    }
+    Sync.seen = seen;
     Sync.lastSyncAt = new Date();
     // 中継を入れたのに、まだいままでのログインのまま → 1 回ログインし直してもらう（同期は今の合鍵で続く）
     if (needsRelayLogin()) setStatus('needs-login', '押して 1 回ログインし直すと、次からはログインが要らなくなります');
     else setStatus('ok');
   } catch (e) {
+    if (/ 404/.test(e.message)) Sync.fileId = null; // 消えていたら次は探し直す
     if (e instanceof AuthError) setStatus(reloginStatus());
     else setStatus('error', navigator.onLine ? e.message : 'オフラインです');
   } finally {

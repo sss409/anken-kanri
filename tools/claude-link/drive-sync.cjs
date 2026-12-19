@@ -1,6 +1,6 @@
 // Claude から「同期 1 回分」をする（アプリを開かなくても、受け箱を取り込み・写しを新しくする）
 //   node drive-sync.cjs login   … 最初に 1 回。ブラウザで Google にログインして許可する
-//   node drive-sync.cjs sync    … 同期 1 回分（anken.py company / sync が呼ぶ）
+//   node drive-sync.cjs sync    … 同期 1 回分（anken.py が受け箱に書いた後・company・sync で呼ぶ）
 //   node drive-sync.cjs status  … ログイン済みか
 // 仕組み: アプリと同じ Google Cloud プロジェクトの「デスクトップ アプリ」用の OAuth クライアントでログインし、
 //   アプリ専用の領域（appDataFolder）の anken-kanri.json を読む → 受け箱（ローカルの G:\ の claude-inbox.json）を当てる
@@ -22,10 +22,19 @@ const TOKEN_FILE = path.join(CONF_DIR, 'token.json');
 const LINK_DIR = process.env.ANKEN_LINK_DIR || 'G:\\マイドライブ\\案件管理（Claude連携）';
 const COMPANY = process.env.ANKEN_COMPANY || 'E:\\個人フォルダ\\.company';
 const CACHE = path.join(COMPANY, '.anken', 'mirror-cache.json'); // 書いた写しの控え（G:\ に届くまでの間 anken.py が読む）
+const UNSENT = path.join(COMPANY, '.anken', 'drive-unsent.json'); // 当てたがまだアプリのデータに書けていない物（途中で落ちても次で書く）
+const IDS = path.join(COMPANY, '.anken', 'drive-ids.json');         // ドライブのファイルの id（毎回探さない）
+const LOCK = path.join(COMPANY, '.anken', 'drive-sync.lock');     // 会話が同時に動いた時に 1 つずつにする
+const APP_FILES = ['util.js', 'sync.js', 'billing.js', 'claude-link.js']; // 同期に使うアプリのコード（index.html と同じ順）
 const SCOPES = ['https://www.googleapis.com/auth/drive.appdata', 'https://www.googleapis.com/auth/drive.file'];
 
 const die = (msg, code = 1) => { console.error(`✗ ${msg}`); process.exit(code); };
 const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '') || 'null');
+
+// ファイルを消す（無ければ何もしない）。fs.rmSync は日本語の入った場所だと、エラーも出さずに消さないことがある
+function removeFile(f) {
+  try { fs.unlinkSync(f); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+}
 
 function loadClient() {
   if (!fs.existsSync(CLIENT_FILE)) die(`OAuth クライアントの JSON がありません: ${CLIENT_FILE}（docs/Claude連携.md の「Claude から同期」を見て置いてください）`, 3);
@@ -95,17 +104,39 @@ async function accessToken() {
   }
 }
 
+// ---------- 1 つずつ動かす ----------
+function alive(pid) {
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+
+// ほかの会話の同期が終わるまで待つ（落ちた物・3 分より古い物の印は外す）
+async function withLock(fn) {
+  fs.mkdirSync(path.dirname(LOCK), { recursive: true });
+  for (let i = 0; ; i++) {
+    try { fs.writeFileSync(LOCK, String(process.pid), { flag: 'wx' }); break; } catch (e) {
+      if (!['EEXIST', 'EPERM', 'EBUSY'].includes(e.code) || i > 300) throw new Error(`ほかの会話の同期が終わりません（${e.code}）`);
+      try {
+        const pid = Number(fs.readFileSync(LOCK, 'utf8'));
+        if ((pid && !alive(pid)) || Date.now() - fs.statSync(LOCK).mtimeMs > 180_000) removeFile(LOCK);
+      } catch { /* ちょうど外れた */ }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  }
+  try { return await fn(); } finally { removeFile(LOCK); }
+}
+
 // ---------- sync ----------
-async function sync() {
+async function makeDrive() {
   const token = await accessToken();
-  class AuthError extends Error {}
-  const drive = async (url, opts = {}) => {
+  return async (url, opts = {}) => {
     const res = await fetch(url, { ...opts, headers: { ...opts.headers, Authorization: `Bearer ${token}` } });
-    if (res.status === 401) throw new AuthError('Google ドライブ 401');
     if (!res.ok) throw new Error(`Google ドライブ ${res.status} ${(await res.text()).slice(0, 200)}`);
     return res;
   };
-  // アプリの本物のコードを読み込む（ブラウザの物は小さな代わりを置く）
+}
+
+// アプリの本物のコードを読み込む（ブラウザの物は小さな代わりを置く）
+function loadApp(drive) {
   const store = new Map();
   const ctx = {
     console, fetch, URLSearchParams, setTimeout, clearTimeout,
@@ -116,8 +147,7 @@ async function sync() {
   };
   vm.createContext(ctx);
   const appVersion = /APP_VERSION = '([^']+)'/.exec(fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8'))[1];
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/sync.js'), 'utf8'), ctx, { filename: 'sync.js' });
-  vm.runInContext(fs.readFileSync(path.join(ROOT, 'js/claude-link.js'), 'utf8'), ctx, { filename: 'claude-link.js' });
+  for (const f of APP_FILES) vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx, { filename: f });
   vm.runInContext(`APP_VERSION = ${JSON.stringify(appVersion)};`, ctx);
   // const で宣言された物（Link など）は global の項目にならないので、中で評価して取る
   const Link = vm.runInContext('Link', ctx);
@@ -129,49 +159,81 @@ async function sync() {
   const localInbox = path.join(LINK_DIR, 'claude-inbox.json');
   const origRead = ctx.linkReadJson;
   ctx.linkReadJson = async (id) => (id === Link.ids?.inbox && fs.existsSync(localInbox) ? readJson(localInbox) ?? { patches: [] } : origRead(id));
+  return { ctx, Link };
+}
 
-  // 1) アプリのデータ（appDataFolder）
-  const q = encodeURIComponent("name='anken-kanri.json'");
-  const fileId = (await (await drive(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id,modifiedTime)`)).json()).files?.[0]?.id;
-  if (!fileId) die('アプリのデータがドライブにありません（アプリで一度同期してください）');
-  const EMPTY = { projects: [], invoices: [], deleted: [], worklogs: [], settings: null };
-  const remote = { ...EMPTY, ...(await (await drive(`https://www.googleapis.com/drive/v3/files/${fileId}?alt=media`)).json()) };
-  const base = ctx.mergeData(EMPTY, remote);
+// 同期 1 回分。読んでから書くまでの間にアプリが書いていたら false（読み直してやり直す）
+async function syncOnce({ ctx, Link }, drive, fileId) {
+  const api = 'https://www.googleapis.com/drive/v3/files';
+  const stamp = async () => (await (await drive(`${api}/${fileId}?fields=modifiedTime`)).json()).modifiedTime;
+  // 1) アプリのデータ（appDataFolder）。前に当てたまま書けなかった物があれば合わせる
+  const EMPTY = { projects: [], invoices: [], deleted: [], worklogs: [], quotes: [], settings: null };
+  const before = await stamp();
+  const remote = { ...EMPTY, ...(await (await drive(`${api}/${fileId}?alt=media`)).json()) };
+  const base = ctx.mergeData(fs.existsSync(UNSENT) ? readJson(UNSENT) ?? EMPTY : EMPTY, remote);
 
   // 2) 受け箱を当てて写しを書く（アプリの claudeExchange そのもの）
-  let ex;
+  let merged;
   try {
-    ex = await ctx.claudeExchange(base);
+    merged = (await ctx.claudeExchange(base)).data;
   } catch (e) {
-    if (/ 403| 404/.test(e.message)) die(`連携フォルダを読めませんでした（${e.message}）。OAuth クライアントがアプリと同じ Google Cloud プロジェクトの物か確かめてください`);
+    if (/ 403| 404/.test(e.message)) throw new Error(`連携フォルダを読めませんでした（${e.message}）。OAuth クライアントがアプリと同じ Google Cloud プロジェクトの物か確かめてください`);
     throw e;
   }
-  const merged = ex.data;
 
-  // 3) 変わっていればアプリのデータに書き戻す（ほかの端末は次の同期で取り込む）
-  let wrote = false;
-  if (!ctx.sameData(merged, remote)) {
-    const payload = { app: 'anken-kanri', version: 3, savedAt: new Date().toISOString(), ...merged };
-    await drive(`https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media`, {
-      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
-    });
-    wrote = true;
+  // 3) 変わっていればアプリのデータに書き戻す（アプリは更新時刻を見ていて、すぐ取り込む）
+  if (ctx.sameData(merged, remote)) { removeFile(UNSENT); return { wrote: false }; }
+  fs.writeFileSync(UNSENT, JSON.stringify(merged));
+  if (await stamp() !== before) return null;
+  const payload = { app: 'anken-kanri', version: 3, savedAt: new Date().toISOString(), ...merged };
+  await drive(`https://www.googleapis.com/upload/drive/v3/files/${fileId}?uploadType=media`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+  });
+  removeFile(UNSENT);
+  return { wrote: true };
+}
+
+// アプリのデータのファイルを探す
+async function findData(drive) {
+  const q = encodeURIComponent("name='anken-kanri.json'");
+  const id = (await (await drive(`https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&q=${q}&fields=files(id)`)).json()).files?.[0]?.id;
+  if (!id) throw new Error('アプリのデータがドライブにありません（アプリで一度同期してください）');
+  return id;
+}
+
+async function sync() {
+  const drive = await makeDrive();
+  const app = loadApp(drive);
+  let ids = fs.existsSync(IDS) ? readJson(IDS) : null;
+  let done = null;
+  for (let i = 0; i < 5 && !done; i++) {
+    const known = !!ids;
+    app.Link.ids = ids?.link ?? null;
+    try {
+      ids ??= { data: await findData(drive) };
+      done = await syncOnce(app, drive, ids.data);
+      ids.link = app.Link.ids;
+    } catch (e) {
+      if (!known || !/ 404/.test(e.message)) throw e;
+      ids = null; // 覚えていたファイルが作り直されていた。探し直してもう一度
+    }
   }
+  if (!done) throw new Error('アプリの書き込みと重なり続けました。もう一度 sync してください（当てた変更は控えに残っています）');
+  fs.writeFileSync(IDS, JSON.stringify(ids));
 
-  // 4) 書いた写しを読み直して控えに置く（G:\ に届くまで anken.py はこちらを読む）
-  const mirror = await (await drive(`https://www.googleapis.com/drive/v3/files/${Link.ids.mirror}?alt=media`)).json();
-  fs.mkdirSync(path.dirname(CACHE), { recursive: true });
+  // 書いた写しを読み直して控えに置く（G:\ に届くまで anken.py はこちらを読む）
+  const mirror = await (await drive(`https://www.googleapis.com/drive/v3/files/${app.Link.ids.mirror}?alt=media`)).json();
   fs.writeFileSync(CACHE, JSON.stringify(mirror, null, 1));
 
-  const results = Link.log.filter((l) => !/写しを書きました/.test(l.text));
+  const results = app.Link.log.filter((l) => !/写しを書きました/.test(l.text));
   for (const l of [...results].reverse()) console.log(`${l.kind === 'warn' ? '⚠' : '→'} ${l.text}`);
-  console.log(`✓ 同期しました（受け箱 ${results.length} 件を当てた・アプリのデータ ${wrote ? '書き戻した' : '変わらず'}・写し ${mirror.savedAt}）`);
+  console.log(`✓ 同期しました（受け箱 ${results.length} 件を当てた・アプリのデータ ${done.wrote ? '書き戻した' : '変わらず'}・写し ${mirror.savedAt}）`);
 }
 
 const cmd = process.argv[2];
 (async () => {
   if (cmd === 'login') await login();
-  else if (cmd === 'sync') await sync();
+  else if (cmd === 'sync') await withLock(sync);
   else if (cmd === 'status') {
     console.log(fs.existsSync(CLIENT_FILE) ? `クライアント: あり（${CLIENT_FILE}）` : 'クライアント: なし');
     console.log(fs.existsSync(TOKEN_FILE) ? `ログイン: 済み（${readJson(TOKEN_FILE).savedAt}）` : 'ログイン: まだ');

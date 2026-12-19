@@ -51,6 +51,7 @@ DRIVE_SYNC = Path(__file__).with_name('drive-sync.cjs')
 BACKUP = WORK / 'backup'
 LOG = WORK / 'log.txt'
 BY = os.environ.get('ANKEN_BY', '秘書')
+WROTE = []  # この 1 回で受け箱に書いたパッチの id（終わりにまとめて同期する）
 
 STAGES = {'作業中': None, 'カット済み': 'cut', '初稿提出': 'draft', '修正中': 'revision', '完了': 'done'}
 STAGE_OF_APP = {None: '作業中', 'cut': 'カット済み', 'draft': '初稿提出', 'revision': '修正中'}
@@ -189,6 +190,7 @@ def save_patches(new: list[dict], m: dict, ib: dict, extra_backup: tuple[Path, .
            'note': 'Claude が書く受け箱。アプリは同期のたびに読み、結果を anken-kanri.json の claude.results に出す',
            'patches': keep + new}
     write_inplace(INBOX, json.dumps(out, ensure_ascii=False, indent=1))
+    WROTE.extend(p['id'] for p in new)
     for p in new:
         log(f'受け箱に追加 {p["op"]} {p.get("projectId") or p.get("project", {}).get("id")} '
             f'{json.dumps(p.get("after") or p.get("project"), ensure_ascii=False)} （バックアップ {dest.name}）')
@@ -419,7 +421,7 @@ def save_and_say(patches: list, m: dict, ib: dict, say: str) -> None:
         print('変える所はありません（もう同じ値）')
         return
     save_patches(patches, m, ib)
-    print(f'受け箱に追加しました（アプリが次に同期した時に取り込みます）: {say}')
+    print(f'受け箱に追加しました: {say}')
 
 
 # ---------- 提出した動画（deliveries） ----------
@@ -607,7 +609,7 @@ def cmd_deliveries(a) -> None:
         raise Stop(f'提出した動画はアプリ v{".".join(map(str, DELIVERY_APP))} 以降が取り込みます。写しは v{m.get("appVersion") or "?"} が書いたもの。'
                    '新しい版を公開して、アプリを開いて同期してから使ってください')
     save_patches(patches, m, ib)
-    print('受け箱に追加しました（アプリが次に同期した時に取り込みます）')
+    print('受け箱に追加しました')
 
 # ---------- プロジェクトファイル（projectFile、アプリ 0.31.0 から一覧に「開く」が出る） ----------
 # 案件に .prproj のパスが入っていないと「開く」が出ない。手で入れなくて済むよう、
@@ -760,7 +762,7 @@ def cmd_projectfiles(a) -> None:
         raise Stop(f'プロジェクトファイルはアプリ v{".".join(map(str, PFILE_APP))} 以降が取り込みます。アプリを開いて同期してから使ってください')
     save_patches(patches, m, ib)
     save_pfile_state(found)
-    print('受け箱に追加しました（アプリが次に同期した時に取り込みます）')
+    print('受け箱に追加しました')
 
 # ---------- 日付・月 ----------
 
@@ -951,7 +953,7 @@ def cmd_add(a) -> None:
         proj.update(stage_fields(a.stage, None))
     patch = {'id': f'c-{uuid.uuid4().hex[:12]}', 'at': now_iso(), 'by': BY, 'op': 'add', 'project': proj, 'note': a.note or ''}
     save_patches([patch], m, ib)
-    print(f'受け箱に追加しました（アプリが次に同期した時に取り込みます）\n{row({**proj, "_pending": True})}')
+    print(f'受け箱に追加しました\n{row({**proj, "_pending": True})}')
 
 
 def cmd_set(a) -> None:
@@ -1020,7 +1022,7 @@ def cmd_set(a) -> None:
         print('変える所はありません（もう同じ値）')
         return
     save_patches([patch], m, ib)
-    print(f'受け箱に追加しました（アプリが次に同期した時に取り込みます）: {json.dumps(patch["after"], ensure_ascii=False)}')
+    print(f'受け箱に追加しました: {json.dumps(patch["after"], ensure_ascii=False)}')
 
 
 def apply_extras(current, specs):
@@ -1090,7 +1092,7 @@ def cmd_restore(a) -> None:
     d = find_project([{**x['project'], '_trash': x} for x in items], a.query)['_trash']
     patch = new_patch('restore', a.note or '', projectId=d['id'], project=d['project'])
     save_patches([patch], m, ib)
-    print(f'受け箱に追加しました（アプリが次に同期した時に戻ります）\n{row(d["project"])}')
+    print(f'受け箱に追加しました\n{row(d["project"])}')
 
 
 # ---------- 請求・ディレクター・カレンダー・クライアント別（タブの中身を文字で） ----------
@@ -1883,7 +1885,7 @@ def cmd_import(a) -> None:
         print('（--yes を付けると受け箱に書きます）')
         return
     save_patches([new_patch('import', a.note or '', data=data)], m, ib)
-    print('受け箱に追加しました（アプリが次に同期した時に置き換えます）')
+    print('受け箱に追加しました')
 
 
 # ---------- .company とそろえる ----------
@@ -2207,7 +2209,8 @@ def run_drive_sync(quiet_missing: bool = False) -> bool:
     if os.environ.get('ANKEN_NO_DRIVE_SYNC'):
         return False
     try:
-        r = subprocess.run(['node', str(DRIVE_SYNC), 'sync'], capture_output=True, text=True, encoding='utf-8', timeout=120)
+        r = subprocess.run(['node', str(DRIVE_SYNC), 'sync'], capture_output=True, text=True, encoding='utf-8', timeout=120,
+                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     except (OSError, subprocess.TimeoutExpired) as e:
         print(f'⚠ Claude からの同期ができませんでした（{e}）。前の写しで続けます')
         return False
@@ -2222,6 +2225,15 @@ def run_drive_sync(quiet_missing: bool = False) -> bool:
     warns = [l for l in out.splitlines() if l.startswith('⚠')]
     print('\n'.join(warns + [last]))
     return True
+
+
+def sync_after_write() -> None:
+    """受け箱に書いた時は、アプリを待たずにその場で同期 1 回分をする（できない時は、アプリの次の同期で入る）"""
+    if WROTE and run_drive_sync(quiet_missing=True):
+        done = done_ids(load_mirror())
+        left = [i for i in WROTE if i not in done]
+        print(f'⚠ まだ取り込まれていない変更が {len(left)} 件あります（`status` で確かめてください）' if left
+              else f'→ アプリのデータに入りました（{len(WROTE)} 件）。開いている画面には十数秒で出ます')
 
 
 def cmd_sync(a) -> None:
@@ -2773,6 +2785,7 @@ def main() -> int:
          'price': cmd_price, 'extra-item': cmd_extra_item, 'editor': cmd_editor, 'setting': cmd_setting, 'invoice': cmd_invoice,
          'export': cmd_export, 'import': cmd_import,
          'company': cmd_company, 'daily': cmd_daily, 'sync': cmd_sync, 'deliveries': cmd_deliveries, 'projectfiles': cmd_projectfiles, 'link': cmd_link, 'work': cmd_work}[a.cmd](a)
+        sync_after_write()
     except Stop as e:
         print(f'止めました: {e}', file=sys.stderr)
         return 1
