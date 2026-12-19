@@ -17,7 +17,7 @@ const read = (n, d) => (fs.existsSync(path.join(dir, n)) ? JSON.parse(fs.readFil
 let data = read('appdata.json', { projects: [], invoices: [], deleted: [], settings: null });
 if (edits) {
   const now = new Date().toISOString();
-  data.projects = data.projects.map((p) => (edits[p.id] ? { ...p, ...edits[p.id], updatedAt: now, changedBy: 'アプリ' } : p));
+  data.projects = data.projects.map((p) => (edits[p.id] ? { ...ctx.stampFields(p, { ...p, ...edits[p.id] }, now), changedBy: 'アプリ' } : p));
 }
 const mirror = read('anken-kanri.json', {});
 const inbox = read('claude-inbox.json', { patches: [] });

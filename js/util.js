@@ -102,3 +102,67 @@ function byDueThenNo(a, b) {
   if (na !== nb) return na == null ? 1 : nb == null ? -1 : na - nb;
   return String(a.title ?? '').localeCompare(String(b.title ?? ''), 'ja', { numeric: true });
 }
+
+// ---------- 項目ごとの変えた時刻（0.39.0） ----------
+// どの記録（案件・請求書・作業枠・見積書・設定）にも fieldAt = { 項目: 変えた時刻 } を残し、同期で項目ごとに新しい方を選ぶ（sync.js の mergeRecord）。
+// '*' は「この時刻に丸ごと入れ替えた」の印（読み込み）。設定のクライアントごとの物は「clientPrices/クライアント名」のように 1 段下まで分ける
+
+const FIELD_META = new Set(['id', 'key', 'createdAt', 'updatedAt', 'changedBy', 'fieldAt']);
+// 1 段下（クライアントごとなど）まで分けて合わせる設定。振込先・住所は半分ずつ混ざると困るので 1 かたまりのまま
+const SETTINGS_SPLIT = new Set(['addressees', 'honorifics', 'clientPrices', 'clientColors', 'clientLinks', 'clientIcons', 'billingRules', 'fileNameRules']);
+const NO_SPLIT = new Set();
+
+const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+// 並び順に左右されない文字列（中身が同じかを比べる）
+function stableJson(v) {
+  return JSON.stringify(v ?? null, (k, x) => (isPlainObject(x) ? Object.fromEntries(Object.keys(x).sort().map((n) => [n, x[n]])) : x));
+}
+
+// prev より必ず後になる時刻（端末の時計がずれていても、後から変えた方が負けないように）
+const laterThan = (prev, now) => (!prev || prev < now ? now : new Date(new Date(prev).getTime() + 1).toISOString());
+
+// 2 つの記録にある項目の名前（split に入っている項目は「項目/下の名前」に分ける）
+function fieldNames(a, b, split = NO_SPLIT) {
+  const names = [];
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (FIELD_META.has(k)) continue;
+    const pair = [a[k], b[k]];
+    if (split.has(k) && pair.some(isPlainObject) && pair.every((v) => v == null || isPlainObject(v))) {
+      for (const n of new Set(pair.flatMap((v) => Object.keys(v ?? {})))) names.push(`${k}/${n}`);
+    } else names.push(k);
+  }
+  return names;
+}
+
+const splitName = (name) => { const i = name.indexOf('/'); return i < 0 ? [name] : [name.slice(0, i), name.slice(i + 1)]; };
+const fieldValue = (r, name) => { const [k, n] = splitName(name); return n === undefined ? r[k] : r[k]?.[n]; };
+
+// 記録の項目の印。fieldAt の '#' は、最後に印を付けた時の updatedAt。
+// どの印よりも updatedAt が後なら、印を知らない古い版（0.38 以前）が変えた記録なので、丸ごと変えた（'*'）と見なす
+function stampsOf(r) {
+  const marks = r?.fieldAt ?? {};
+  const times = Object.values(marks);
+  return times.length && times.every((t) => t < (r.updatedAt ?? '')) ? { '*': r.updatedAt } : marks;
+}
+
+// その項目を変えた時刻（印が無ければ ''）
+function fieldStamp(r, name) {
+  let at = '';
+  for (const [k, t] of Object.entries(stampsOf(r))) {
+    if (t > at && (k === '*' || k === name || k.startsWith(`${name}/`) || name.startsWith(`${k}/`))) at = t;
+  }
+  return at;
+}
+
+// 記録を書き換えた時に呼ぶ：変わった項目に時刻を付ける。at は変えた時刻（Claude のパッチは now より前のことがある）
+// 新しく作った記録には項目の印を付けない（作った時刻＝updatedAt で足りる）
+function stampFields(old, next, now, { at = now, split = NO_SPLIT } = {}) {
+  if (!old) return { ...next, updatedAt: now };
+  const fieldAt = { ...stampsOf(old) };
+  for (const name of fieldNames(old, next, split)) {
+    if (stableJson(fieldValue(old, name)) !== stableJson(fieldValue(next, name))) fieldAt[name] = laterThan(fieldStamp(old, name), at);
+  }
+  const updatedAt = laterThan(old.updatedAt, now);
+  return { ...next, fieldAt: { ...fieldAt, '#': updatedAt }, updatedAt };
+}

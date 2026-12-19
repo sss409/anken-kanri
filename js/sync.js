@@ -1,5 +1,5 @@
 // Google ドライブ（アプリ専用の見えない領域 appDataFolder）に 1 つの JSON を置いて、端末間で同期する
-// 統合のルール：案件・請求状態はレコードごとに updatedAt が新しい方を残す。削除は削除日時が更新より後なら勝つ
+// 統合のルール：どの記録も項目ごとに、後から変えた方を残す（0.39.0。前は記録ごと）。削除は削除日時が更新より後なら勝つ
 
 const SYNC_FILE = 'anken-kanri.json';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
@@ -19,27 +19,95 @@ function newerWins(list, keyOf, stampOf) {
   return out;
 }
 
+// いつも同じ側から取る組（半分ずつ混ざると食い違う項目）
+const PROJECT_GROUPS = [['status', 'completedAt'], ['billingMonth', 'billingManual'], ['priceUnit', 'unitPrice'], ['editor', 'feeUnit']];
+const WORKLOG_GROUPS = [['kind', 'isBreak']];
+
+// 同じ記録を 2 つ受け取り、項目ごとに後から変えた方を残した物を返す（0.39.0）
+// 項目の時刻（fieldAt）が新しい方。印が片方にしか無ければ印のある方、どちらにも無い・同じなら、記録全体の updatedAt が新しい方。
+// a と b を入れ替えても同じ結果になる（端末どうしで書き合いが続かないように）
+// fix(合わせた物, 新しい方, 古い方) は、合わせた後に食い違いを直す関数
+function mergeRecord(a, b, { groups = [], split, fix } = {}) {
+  const [ja, jb] = [stableJson(a), stableJson(b)];
+  if (ja === jb) return a;
+  const [ua, ub] = [a.updatedAt ?? '', b.updatedAt ?? ''];
+  const [x, y] = ua > ub || (ua === ub && ja > jb) ? [a, b] : [b, a];
+  let out = { ...x };
+  for (const names of groupNames(fieldNames(x, y, split), groups)) {
+    const stamp = (r) => names.reduce((t, n) => { const s = fieldStamp(r, n); return s > t ? s : t; }, '');
+    if (stamp(y) > stamp(x)) for (const n of names) copyField(out, y, n);
+  }
+  const stamps = mergeStamps(stampsOf(x), stampsOf(y));
+  // 印に足す物が無ければ元のまま（中身が同じなのに書き直さない）
+  if (stableJson(stamps) !== stableJson(stampsOf(x))) out.fieldAt = stamps;
+  if (fix) out = fix(out, x, y);
+  if (stableJson(out) === stableJson(x)) return x;
+  // 両方の変更が入った物は、どちらの元よりも新しい物として残す（項目の時刻を見ない古い版でも負けないように）
+  const updatedAt = laterThan(x.updatedAt, x.updatedAt ?? '');
+  return { ...out, updatedAt, ...(out.fieldAt && { fieldAt: { ...out.fieldAt, '#': updatedAt } }) };
+}
+
+function groupNames(names, groups) {
+  const inGroup = new Set(groups.flat());
+  return [...names.filter((n) => !inGroup.has(n)).map((n) => [n]), ...groups];
+}
+
+// from の項目を to に写す（from に無ければ to からも消す）
+function copyField(to, from, name) {
+  const [k, n] = splitName(name);
+  if (n === undefined) { if (k in from) to[k] = from[k]; else delete to[k]; return; }
+  to[k] = { ...(to[k] ?? {}) };
+  if (n in (from[k] ?? {})) to[k][n] = from[k][n]; else delete to[k][n];
+}
+
+function mergeStamps(a, b) {
+  const out = { ...a };
+  for (const [k, t] of Object.entries(b)) if (!(out[k] >= t)) out[k] = t;
+  for (const [k, t] of Object.entries(out)) if (k !== '*' && out['*'] >= t) delete out[k]; // 丸ごと入れ替えた後は、それより前の印は要らない
+  return out;
+}
+
+function mergeList(a = [], b = [], keyOf, opt) {
+  const out = new Map();
+  for (const r of [...a, ...b]) {
+    const cur = out.get(keyOf(r));
+    out.set(keyOf(r), cur ? mergeRecord(cur, r, opt) : r);
+  }
+  return out;
+}
+
+// 請求書：発行・入金が付いていれば中身（入れた動画）を必ず残し、付いていなければ中身を外す
+function fixInvoice(out, x, y) {
+  if (!isActiveInvoice(out)) return out.projectIds ? { ...out, projectIds: null } : out;
+  if (Array.isArray(out.projectIds)) return out;
+  const ids = [x.projectIds, y.projectIds].find(Array.isArray);
+  return ids ? { ...out, projectIds: ids } : out;
+}
+
 function mergeData(a, b) {
   const deleted = newerWins([...a.deleted, ...b.deleted], (d) => d.id, (d) => d.deletedAt);
-  const projects = newerWins([...a.projects, ...b.projects], (p) => p.id, (p) => p.updatedAt);
+  // 設定（自分の名前・振込先・クライアントごとの単価など）。項目・クライアントごとに合わせる
+  const settings = a.settings && b.settings ? mergeRecord(a.settings, b.settings, { split: SETTINGS_SPLIT }) : (a.settings ?? b.settings ?? null);
+  // 納期などと請求月が別々の端末で変わった時は、合わせた後の日付で請求月を決め直す（請求書に入れた物は動かさない）
+  const billed = new Set([a, b].flatMap((d) => [...billedProjectIds(d.projects, d.invoices)]));
+  const projects = mergeList(a.projects, b.projects, (p) => p.id, {
+    groups: PROJECT_GROUPS, fix: (out, newer) => withAutoBilling(out, newer, settings, billed),
+  });
   for (const [id, d] of deleted) {
     const p = projects.get(id);
     if (p && (p.updatedAt ?? '') <= d.deletedAt) projects.delete(id);
   }
-  const invoices = newerWins([...a.invoices, ...b.invoices], (r) => r.key, (r) => r.updatedAt);
-  // 作業枠の記録（0.21.0）。古い版が書いたファイルには無いので空として扱う
-  const worklogs = newerWins([...(a.worklogs ?? []), ...(b.worklogs ?? [])], (r) => r.id, (r) => r.updatedAt);
-  // 見積書（0.29.0）
-  const quotes = newerWins([...(a.quotes ?? []), ...(b.quotes ?? [])], (r) => r.id, (r) => r.updatedAt);
-  // 請求書の設定（自分の名前・振込先など）は丸ごと 1 つ。新しく変えた方を残す
-  const settings = (b.settings?.updatedAt ?? '') > (a.settings?.updatedAt ?? '') ? b.settings : (a.settings ?? b.settings ?? null);
+  const invoices = mergeList(a.invoices, b.invoices, (r) => r.key, { fix: fixInvoice });
+  // 作業枠の記録（0.21.0）・見積書（0.29.0）。古い版が書いたファイルには無いので空として扱う
+  const worklogs = mergeList(a.worklogs, b.worklogs, (r) => r.id, { groups: WORKLOG_GROUPS });
+  const quotes = mergeList(a.quotes, b.quotes, (r) => r.id);
   return { projects: [...projects.values()], invoices: freezeInvoices([...projects.values()], [...invoices.values()]), deleted: [...deleted.values()], worklogs: [...worklogs.values()], quotes: [...quotes.values()], settings };
 }
 
-// 中身が同じか（並び順は問わない）
+// 中身が同じか（記録・項目の並び順は問わない）
 function sameData(a, b) {
   const norm = (d) => JSON.stringify(['projects', 'invoices', 'deleted', 'worklogs', 'quotes'].map((k) =>
-    [...(d[k] ?? [])].map((r) => JSON.stringify(r)).sort()).concat(JSON.stringify(d.settings ?? null)));
+    [...(d[k] ?? [])].map(stableJson).sort()).concat(stableJson(d.settings ?? null)));
   return norm(a) === norm(b);
 }
 

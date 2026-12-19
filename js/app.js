@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.38.0';
+const APP_VERSION = '0.39.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -44,16 +44,7 @@ async function upsert(p) {
   const old = state.projects.find((x) => x.id === p.id);
   // 請求月を、クライアントごとの決め方に合わせる（手で決めた物・請求書に入れた物は動かさない。billing.js）
   p = withAutoBilling(p, old, state.settings, billedProjectIds(state.projects, state.invoices.values()));
-  // 新しく作った案件には付けない（作った時刻＝updatedAt で足りる）。すでにある案件の、変わった項目だけ
-  const fieldAt = { ...(old?.fieldAt ?? {}) };
-  const skip = new Set(['id', 'createdAt', 'updatedAt', 'changedBy', 'fieldAt']);
-  if (old) {
-    for (const k of new Set([...Object.keys(p), ...Object.keys(old)])) {
-      if (skip.has(k)) continue;
-      if (JSON.stringify(old[k] ?? null) !== JSON.stringify(p[k] ?? null)) fieldAt[k] = now;
-    }
-  }
-  p = { ...p, fieldAt, updatedAt: now, changedBy: 'アプリ' };
+  p = { ...stampFields(old, p, now), changedBy: 'アプリ' };
   const i = state.projects.findIndex((x) => x.id === p.id);
   if (i >= 0) state.projects[i] = p; else state.projects.push(p);
   await saveProject(p);
@@ -446,6 +437,7 @@ const form = {
   priceTouched: false,   // 単価を手で変えたら自動入力しない
   billingTouched: false, // 請求月を手で変えたら納期に追従しない
   feeTouched: false,     // 委託単価を手で変えたら自動入力しない
+  opened: null,          // 編集を開いた時の欄の中身（変えた欄だけを書くため）
 };
 
 function setKind(kind) {
@@ -754,6 +746,7 @@ function startEdit(id) {
   form.feeTouched = true;
   form.billingTouched = isBillingManual(p);
   form.billingLocked = billedProjectIds(state.projects, state.invoices.values()).has(p.id);
+  form.opened = readForm().value ?? null;
   syncBilling();
   updateAmount();
   // 編集はいまのタブの上に入力画面を開く（閉じたら元のタブに戻る）
@@ -895,7 +888,9 @@ async function onSubmit(e, { more = false } = {}) {
   const { value, error } = readForm();
   if (error) { $('form-error').textContent = error; return; }
   if (state.editingId) {
-    await upsert({ ...byId(state.editingId), ...value });
+    // 開いた後に変えた欄だけを書く（開いている間に同期で入った、ほかの端末の変更を戻さないように）
+    const touched = Object.entries(value).filter(([k, v]) => !form.opened || stableJson(v) !== stableJson(form.opened[k]));
+    await upsert({ ...byId(state.editingId), ...Object.fromEntries(touched) });
     resetForm();
     closeSheet();
     showToast(`「${value.title || value.client}」を更新しました`, null);
@@ -1480,7 +1475,7 @@ function invoiceOf(key) {
 async function patchInvoice(key, patch) {
   const { month, client } = parseBillKey(key);
   const open = openProjects(state.projects, state.invoices.values(), month, client);
-  const r = { ...withInvoicePatch(invoiceOf(key), patch, open, state.settings), updatedAt: nowIso() };
+  const r = stampFields(invoiceOf(key), withInvoicePatch(invoiceOf(key), patch, open, state.settings), nowIso());
   state.invoices.set(r.key, r);
   await saveInvoice(r);
   renderAll();
@@ -2038,7 +2033,7 @@ async function setBillingRule(client, rule) {
 async function putProjects(list) {
   const now = nowIso();
   for (const p of list) {
-    const np = { ...p, fieldAt: { ...(p.fieldAt ?? {}), billingMonth: now, billingManual: now }, updatedAt: now, changedBy: 'アプリ' };
+    const np = { ...stampFields(byId(p.id), p, now), changedBy: 'アプリ' };
     state.projects = state.projects.map((x) => (x.id === np.id ? np : x));
     await saveProject(np);
   }
@@ -2462,15 +2457,16 @@ async function importData(file) {
   if (!confirm(`${list.length}件の案件で、今のデータ（${state.projects.length}件）を置き換えます。`)) return;
   // 同期先にも「置き換え」が伝わるよう、読み込んだものは今の日時で更新、無くなるものは削除として記録する
   const now = nowIso();
-  const projects = list.map((p) => ({ ...p, updatedAt: now }));
+  const whole = { fieldAt: { '*': now }, updatedAt: now }; // 全部の項目を今入れ替えた印
+  const projects = list.map((p) => ({ ...p, ...whole }));
   const keepIds = new Set(projects.map((p) => p.id));
   const deleted = new Map(state.deleted);
   for (const p of state.projects) if (!keepIds.has(p.id)) deleted.set(p.id, { id: p.id, deletedAt: now, by: 'アプリ', project: p }); // 消える案件はゴミ箱へ
   for (const id of keepIds) deleted.delete(id);
-  const invoices = new Map([...state.invoices.values()].map((r) => [r.key, { ...r, invoicedAt: null, paidAt: null, projectIds: null, updatedAt: now }]));
-  for (const r of Array.isArray(data.invoices) ? data.invoices : []) invoices.set(r.key, { ...r, updatedAt: now });
+  const invoices = new Map([...state.invoices.values()].map((r) => [r.key, { ...r, invoicedAt: null, paidAt: null, projectIds: null, ...whole }]));
+  for (const r of Array.isArray(data.invoices) ? data.invoices : []) invoices.set(r.key, { ...r, ...whole });
   resetForm();
-  const settings = data.settings ? { ...data.settings, updatedAt: now } : state.settings;
+  const settings = data.settings ? { ...data.settings, ...whole } : state.settings;
   await applyData({ projects, invoices: freezeInvoices(projects, [...invoices.values()]), deleted: [...deleted.values()], settings });
   scheduleSync();
 }

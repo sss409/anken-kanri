@@ -161,15 +161,15 @@ function applyClaudePatches(data, patches, doneIds, now = new Date().toISOString
           const kept = [];
           for (const k of Object.keys(after)) {
             if (!LINK_FIELDS.includes(k)) { kept.push(`${k}（変えられない項目）`); continue; }
-            const d = decide(p[k], before[k], k in before, after[k], p.updatedAt);
+            const d = decide(p[k], before[k], k in before, after[k], fieldStamp(p, k) || p.updatedAt);
             if (d === 'set') set.push(k); else if (d === 'keep') kept.push(k);
           }
           if (set.length) {
-            const np = { ...p, updatedAt: now, changedBy: by, fieldAt: { ...(p.fieldAt ?? {}) } };
-            for (const k of set) { np[k] = after[k]; np.fieldAt[k] = patch.at ?? now; }   // 項目ごとの時刻（0.25.0）
+            const np = { ...p, changedBy: by };
+            for (const k of set) np[k] = after[k];
             // 請求月をはっきり渡されたら手で決めた扱い（決め方どおりの月なら自動のまま）。それ以外は決め方どおりに直す
             if (set.includes('billingMonth') && !set.includes('billingManual')) np.billingManual = np.billingMonth !== autoBilling(np, settings).month;
-            projects[i] = withAutoBilling(np, p, settings, billed());
+            projects[i] = stampFields(p, withAutoBilling(np, p, settings, billed()), now, { at: patch.at ?? now });
             changed = true;
           }
           finish(set, kept);
@@ -218,13 +218,13 @@ function applyClaudePatches(data, patches, doneIds, now = new Date().toISOString
         const kept = [];
         for (const k of Object.keys(after)) {
           if (!LINK_INVOICE_FIELDS.includes(k)) { kept.push(`${k}（変えられない項目）`); continue; }
-          const d = decide(r[k] ?? null, before[k] ?? null, k in before, after[k], r.updatedAt);
+          const d = decide(r[k] ?? null, before[k] ?? null, k in before, after[k], fieldStamp(r, k) || r.updatedAt);
           if (d === 'set') set.push(k); else if (d === 'keep') kept.push(k);
         }
         if (set.length) {
           const diff = Object.fromEntries(set.map((k) => [k, after[k]]));
           const open = openProjects(projects, invoices.values(), month, client);
-          invoices.set(key, withInvoicePatch({ ...r, updatedAt: now, changedBy: by }, diff, open, settings));
+          invoices.set(key, stampFields(r, withInvoicePatch({ ...r, changedBy: by }, diff, open, settings), now, { at: patch.at ?? now }));
           changed = true;
         }
         finish(set, kept);
@@ -238,9 +238,10 @@ function applyClaudePatches(data, patches, doneIds, now = new Date().toISOString
           const name = path.join('.');
           if (!path.length || LINK_SETTINGS_LOCKED.includes(path[0])) { kept.push(`${name}（変えられない項目）`); continue; }
           const cur = linkGet(next, path);
+          const stamp = fieldStamp(settings, SETTINGS_SPLIT.has(path[0]) && path.length > 1 ? `${path[0]}/${path[1]}` : path[0]) || settings?.updatedAt;
           let d;
-          if (c.remove) d = cur === undefined ? 'same' : (('before' in c && linkEq(cur, c.before)) || (patch.at ?? '') > (settings?.updatedAt ?? '')) ? 'set' : 'keep';
-          else d = decide(cur, c.before, 'before' in c, c.after, settings?.updatedAt);
+          if (c.remove) d = cur === undefined ? 'same' : (('before' in c && linkEq(cur, c.before)) || (patch.at ?? '') > (stamp ?? '')) ? 'set' : 'keep';
+          else d = decide(cur, c.before, 'before' in c, c.after, stamp);
           if (d === 'set') {
             next = linkSet(next, path, c.after, !!c.remove);
             set.push(name);
@@ -248,14 +249,14 @@ function applyClaudePatches(data, patches, doneIds, now = new Date().toISOString
           } else if (d === 'keep') kept.push(name);
         }
         if (set.length) {
-          settings = { ...next, updatedAt: now };
+          settings = stampFields(settings, next, now, { at: patch.at ?? now, split: SETTINGS_SPLIT });
           changed = true;
           // 請求の決め方が変わったら、まだ請求していない案件の請求月をそろえる
           const rules = [...new Set((patch.changes ?? []).map((c) => c.path).filter((x) => x?.[0] === 'billingRules'))];
           const clients = rules.some((x) => !x[1]) ? [...new Set(projects.map((p) => p.client))] : [...new Set(rules.map((x) => x[1]))];
           for (const c of clients) {
             for (const np of rebillClient(projects, invoices.values(), settings, c)) {
-              projects = projects.map((p) => (p.id === np.id ? { ...np, updatedAt: now, changedBy: by } : p));
+              projects = projects.map((p) => (p.id === np.id ? { ...stampFields(p, np, now), changedBy: by } : p));
             }
           }
         }
@@ -269,13 +270,14 @@ function applyClaudePatches(data, patches, doneIds, now = new Date().toISOString
         const keepIds = new Set(list.map((p) => p.id));
         for (const p of projects) if (!keepIds.has(p.id)) deleted.set(p.id, { id: p.id, deletedAt: now, by, project: p });
         for (const id of keepIds) deleted.delete(id);
-        projects = list.map((p) => ({ ...p, updatedAt: now, changedBy: by }));
-        for (const [k, r] of invoices) invoices.set(k, { ...r, invoicedAt: null, paidAt: null, projectIds: null, updatedAt: now });
-        for (const r of Array.isArray(d.invoices) ? d.invoices : []) invoices.set(r.key, { ...r, updatedAt: now });
+        const whole = { fieldAt: { '*': now }, updatedAt: now }; // 全部の項目を今入れ替えた印
+        projects = list.map((p) => ({ ...p, ...whole, changedBy: by }));
+        for (const [k, r] of invoices) invoices.set(k, { ...r, invoicedAt: null, paidAt: null, projectIds: null, ...whole });
+        for (const r of Array.isArray(d.invoices) ? d.invoices : []) invoices.set(r.key, { ...r, ...whole });
         for (const r of freezeInvoices(projects, [...invoices.values()])) invoices.set(r.key, r);
         if (d.settings) {
           const icons = settings?.clientIcons;
-          settings = { ...d.settings, ...(icons && !d.settings.clientIcons ? { clientIcons: icons } : {}), updatedAt: now };
+          settings = { ...d.settings, ...(icons && !d.settings.clientIcons ? { clientIcons: icons } : {}), ...whole };
         }
         changed = true;
       } else if (patch.op === 'worklog') {
@@ -297,13 +299,13 @@ function applyClaudePatches(data, patches, doneIds, now = new Date().toISOString
           const kept = [];
           for (const k of Object.keys(after)) {
             if (!LINK_WORKLOG_FIELDS.includes(k)) { kept.push(`${k}（変えられない項目）`); continue; }
-            const d = decide(cur[k] ?? null, before[k] ?? null, k in before, after[k], cur.updatedAt);
+            const d = decide(cur[k] ?? null, before[k] ?? null, k in before, after[k], fieldStamp(cur, k) || cur.updatedAt);
             if (d === 'set') set.push(k); else if (d === 'keep') kept.push(k);
           }
           if (set.length) {
-            const nr = { ...cur, updatedAt: now, changedBy: by };
+            const nr = { ...cur, changedBy: by };
             for (const k of set) nr[k] = after[k];
-            worklogs.set(id, nr);
+            worklogs.set(id, stampFields(cur, nr, now, { at: patch.at ?? now }));
             changed = true;
           }
           finish(set, kept);
