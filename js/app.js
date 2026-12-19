@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.47.1';
+const APP_VERSION = '0.48.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -515,6 +515,7 @@ async function copyPath(path, what = 'パス') {
 function setTab(tab) {
   state.tab = tab;
   prefSet('tab', tab);
+  if (tab !== 'archive') Archive.stopPreview();
   for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('active', b.dataset.tab === tab);
   for (const v of document.querySelectorAll('.view')) v.classList.toggle('active', v.id === `view-${tab}`);
   renderAll();
@@ -1282,6 +1283,7 @@ function detailHtml(p) {
         <div class="pd-amount"><small>請求額</small><b>${yen(amountOf(p))}</b><small>${priceFormula(p)}${extrasOf(p).length ? ` ＋ 追加 ${yen(extrasAmountOf(p))}` : ''}</small></div>
       </div>
       ${path ? `<div class="pd-file"><button type="button" class="pfile-btn pd-open" data-open-file="${esc(path)}">${canOpenLocal() ? '▶ 開く' : 'パスをコピー'}</button><span class="pd-file-name" title="${esc(path)}">${esc(fileNameOf(path))}<small class="muted">${esc(folderOf(path))}</small></span></div>` : ''}
+      <div class="pd-cols"><div class="pd-col">
       ${sec('進行メモ', p.progress ? text(p.progress) + (p.changedBy && p.changedBy !== 'アプリ' ? `<div class="muted pd-by">${esc(p.changedBy)}が更新</div>` : '') : '')}
       <section class="pd-sec"><h3>日付・お金</h3><dl class="pd-grid">
         ${item('着手日', shortDate(p.startDate))}
@@ -1303,9 +1305,11 @@ function detailHtml(p) {
       ${sec('外注', outs ? `<ul class="pd-list">${outs}</ul>` : '')}
       ${sec('メモ', p.memo ? text(p.memo) : '')}
       ${sec('依頼メッセージ', p.request ? text(p.request) : '')}
+      </div><div class="pd-col">
       ${sec('提出した動画', deliveries ? `<ul class="delivery-list pd-deliveries">${deliveries}</ul>` : '')}
       ${sec('公開', publishSection(p))}
-      ${sec('クライアントのアイコン', clientIconForm(p.client))}`,
+      ${sec('クライアントのアイコン', clientIconForm(p.client))}
+      </div></div>`,
     foot: `
       ${active ? `<div class="stage-btns">${stageBtn('cut', 'カット済み')}${stageBtn('draft', '初稿')}${stageBtn('revision', '修正')}<button class="btn-done" data-done="${p.id}">完了</button></div>`
     : `<button class="ghost small" data-undone="${p.id}">進行中に戻す</button>`}

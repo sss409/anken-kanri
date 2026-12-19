@@ -87,6 +87,25 @@ eq(C.formatDay('20261201'), '2026/12/01');
 eq(C.formatDay(new Date(2026, 11, 1, 9).getTime() / 1000), '2026/12/01');
 eq(C.formatDay(''), '');
 
+// クリップの並べ替え（元の並びは変えない）
+const clips = [
+  { slug: 'a', createdAt: '2026-12-02T00:00:00Z', views: 5, offset: null },
+  { slug: 'b', createdAt: '2026-12-03T00:00:00Z', views: 1, offset: 90 },
+  { slug: 'c', createdAt: '2026-12-01T00:00:00Z', views: 9, offset: 0 },
+];
+const order = (o) => C.sortClips(clips, o).map((c) => c.slug).join('');
+eq(order('new'), 'bac');
+eq(order('old'), 'cab');
+eq(order('views'), 'cab');
+eq(order('time'), 'cba', '位置の分からない物は最後');
+eq(clips.map((c) => c.slug).join(''), 'abc');
+eq(C.sortClips(null, 'new'), []);
+
+// プレビューの URL
+eq(C.embedUrl({ platform: 'twitch', kind: 'clip', id: 'Abc-1' }, 0, 'example.com'), 'https://clips.twitch.tv/embed?clip=Abc-1&parent=example.com&autoplay=true&muted=false');
+eq(C.embedUrl({ platform: 'twitch', kind: 'video', id: '123' }, 3725, 'example.com'), 'https://player.twitch.tv/?video=123&parent=example.com&autoplay=true&muted=false&time=1h2m5s');
+eq(C.embedUrl({ platform: 'youtube', kind: 'video', id: 'abc' }, 61.9, 'example.com'), 'https://www.youtube-nocookie.com/embed/abc?autoplay=1&start=61');
+
 // クライアントのリンク（js/app.js の parseSocial。関数の所だけ取り出して動かす）
 const app = fs.readFileSync(path.join(__dirname, '../js/app.js'), 'utf8').replace(/\r\n/g, '\n');
 const parseSocial = vm.runInThisContext(`(${app.match(/^function parseSocial[\s\S]*?^}/m)[0]})`);

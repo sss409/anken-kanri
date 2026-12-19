@@ -13,6 +13,8 @@ const Archive = (() => {
   const CLIP_PAD = 10;                   // クリップから範囲を入れる時に前後へ足す秒
   const GRAPH_BARS = 120;
   const MAX_HEIGHT = 1080;
+  const SAVED_MAX = 3000;                // 「ダウンロード済み」を覚えておくクリップの数
+  const SORTS = { new: '新しい順', old: '古い順', views: '再生回数順', time: '配信の時間順' };
   const CHAPTER_COLORS = ['#3f6fa8', '#7a5aa6', '#3d8a6a', '#a8703f', '#a04a62', '#5f7f3a'];
   const NO_CLIP_WORDS = ['切り抜き禁止', '切り抜きng', '切り抜き不可', '切り抜きはご遠慮', '切り抜きをご遠慮',
     'クリップ禁止', 'クリップng', 'クリップ不可', '二次利用禁止', '二次利用不可', '転載禁止'];
@@ -202,25 +204,50 @@ const Archive = (() => {
     const my = ++searchNo;
     const hit = C.parseUrl(text);
     if (hit?.kind === 'video') { openScene(hit); return; }
-    if (hit?.kind === 'clip') { addJob({ url: hit.url, title: `クリップ ${hit.id}`, detail: '', folder: folderFor('', pickedClient()) }); return; }
+    if (hit?.kind === 'clip') { addJob({ clip: hit.id, url: hit.url, title: `クリップ ${hit.id}`, detail: '', folder: folderFor('', pickedClient()) }); return; }
     if (hit) { openChannel({ platform: hit.platform, handle: hit.id }); return; }
     if (/^https?:/i.test(text)) { showToast('YouTube か Twitch の URL を入れてください', null); return; }
     const platform = $('ar-platform').value;
     if (text.startsWith('@')) { openChannel({ platform, handle: platform === 'twitch' ? text.slice(1) : text }); return; }
+    findByName(text, platform, my);
+  }
+
+  // client: クライアントを選んで探した時の名前（見つけたチャンネルの名前が違っても、保存先をそのクライアントにする）
+  async function findByName(text, platform, my, client = '') {
     picker = null;
     channel = null;
+    closeScene();
     note(`「${text}」を探しています…`);
     try {
       const { channels = [] } = await call('/channels', { keyword: text, platform });
       if (searchNo !== my) return; // 待つ間に別の物を探した
       const key = text.toLowerCase();
       const sure = channels.length === 1 ? channels[0] : channels.find((c) => (c.handle || '').replace(/^@/, '').toLowerCase() === key);
-      if (sure) { openChannel({ ...sure, platform }); return; }
-      picker = channels.map((c) => ({ ...c, platform }));
+      if (sure) { openChannel({ ...sure, platform, client }); return; }
+      picker = channels.map((c) => ({ ...c, platform, client }));
       note(channels.length ? 'チャンネルを選んでください' : `「${text}」のチャンネルは見つかりませんでした`);
     } catch (e) {
       if (searchNo === my) note(`探せませんでした：${errText(e)}`);
     }
+  }
+
+  // 選んだクライアントのチャンネルを開く。リンクがあればそのまま、無ければ名前で探す
+  function searchClient() {
+    const name = $('ar-q-client').value;
+    const platform = $('ar-platform').value;
+    if (!name) return;
+    $('ar-q').value = '';
+    const handle = parseSocial(platform, clientLinks(name)[platform]) ?? '';
+    // YouTube は @ID でないと一覧を取れない
+    if (platform === 'twitch' ? handle : handle.startsWith('@')) openChannel({ platform, handle, name, client: name });
+    else findByName(name, platform, ++searchNo, name);
+  }
+
+  function renderClientSearch() {
+    const el = $('ar-q-client');
+    if (document.activeElement === el) return;
+    const now = el.value;
+    el.innerHTML = `<option value="">クライアントから探す</option>${priceClientNames().map((n) => `<option ${n === now ? 'selected' : ''}>${esc(n)}</option>`).join('')}`;
   }
 
   function note(text) {
@@ -232,11 +259,13 @@ const Archive = (() => {
     searchNo++;
     picker = null;
     searchNote = '';
+    closeScene();
     channel = {
-      platform: c.platform, handle: c.handle, name: c.name || c.handle,
+      platform: c.platform, handle: c.handle, name: c.name || c.handle, client: c.client || '',
       videos: [], end: false, loading: false, error: '', tab: 'videos', clips: null, period: '168', from: '', to: '',
     };
     $('ar-platform').value = c.platform;
+    $('ar-q-client').value = channel.client;
     remember(channel);
     setAutoClient(channel);
     loadVideos();
@@ -284,7 +313,7 @@ const Archive = (() => {
     try {
       const data = await call('/clips', { channel: c.handle.replace(/^@/, ''), from: range.from, to: range.to });
       clips.list = data.clips || [];
-      clips.note = `${clips.list.length.toLocaleString()} 件（再生数順）${data.truncated ? '・多すぎるため一部だけです。期間を短くすると全部出ます' : ''}`;
+      clips.note = `${clips.list.length.toLocaleString()} 件${data.truncated ? '・多すぎるため、再生回数の多い方から一部だけです。期間を短くすると全部出ます' : ''}`;
     } catch (e) {
       clips.note = `クリップを取れませんでした：${errText(e)}`;
     }
@@ -325,18 +354,43 @@ const Archive = (() => {
     if (c.loading) return `${rows}<p class="muted ar-note">配信を取っています…</p>`;
     if (c.error) return `${rows}<p class="ar-warn ar-note">配信を取れませんでした：${esc(c.error)}</p>${more('もう一度')}`;
     if (!c.videos.length) return '<p class="muted ar-note">配信のアーカイブはありません</p>';
-    return rows + (c.end ? '' : more('さらに表示'));
+    return `<div class="ar-rows">${rows}</div>${c.end ? '' : more('さらに表示')}`;
   }
 
   function channelClipsHtml(c) {
     const opt = (v, t) => `<option value="${v}" ${c.period === v ? 'selected' : ''}>${t}</option>`;
     const custom = c.period === 'custom' ? `<input type="date" id="ar-from" value="${esc(c.from)}" aria-label="始まりの日"><span>〜</span>
       <input type="date" id="ar-to" value="${esc(c.to)}" aria-label="終わりの日">` : '';
+    const list = C.sortClips(c.clips.list, channelSort());
     return `<div class="ar-period"><select id="ar-period" aria-label="クリップが作られた時期">
       ${opt('24', '24 時間以内')}${opt('168', '7 日以内')}${opt('720', '30 日以内')}${opt('custom', '日付を指定')}</select>${custom}</div>
+      ${sortHtml(['new', 'old', 'views'], channelSort())}
       <p class="muted ar-note">${esc(c.clips.note)}</p>
-      ${c.clips.list.slice(0, c.clips.shown).map((k) => clipRow(k, true)).join('')}${moreButton(c.clips.list.length, c.clips.shown, 'more-clips')}`;
+      <div class="ar-rows">${list.slice(0, c.clips.shown).map((k) => clipRow(k, true)).join('')}</div>${moreButton(c.clips.list.length, c.clips.shown, 'more-clips')}`;
   }
+
+  // 並び順は、チャンネルのクリップと配信の中のクリップで別々に覚える
+  const channelSort = () => prefGet('archiveSort', 'views');
+  const sceneSort = () => prefGet('archiveSceneSort', 'views');
+  const sortHtml = (keys, now) => `<div class="ar-sort"><span class="muted">並び</span>${keys.map((k) => `<button type="button"
+    class="filter-chip ${k === now ? 'active' : ''}" data-ar="sort" data-sort="${k}">${SORTS[k]}</button>`).join('')}</div>`;
+
+  // アプリから保存したクリップ { slug: 保存した日 }
+  function savedClips() {
+    try { return JSON.parse(prefGet('archiveSavedClips', '{}')) || {}; } catch { return {}; }
+  }
+
+  function markSaved(slug) {
+    const { [slug]: _, ...rest } = savedClips();
+    prefSet('archiveSavedClips', JSON.stringify(Object.fromEntries([...Object.entries(rest), [slug, todayStr()]].slice(-SAVED_MAX))));
+    // 打っている日付の欄を消さないよう、その行だけ直す
+    for (const row of $('view-archive').querySelectorAll('[data-slug]')) {
+      if (row.dataset.slug !== slug) continue;
+      row.classList.add('saved');
+      row.querySelector('[data-ar="clip-save"]').textContent = SAVE_AGAIN;
+    }
+  }
+  const SAVE_AGAIN = 'もう一度保存';
 
   // ofChannel: チャンネルのクリップ（左）か、開いている配信のクリップ（右）か
   function clipRow(k, ofChannel) {
@@ -345,13 +399,23 @@ const Archive = (() => {
       ? dots(C.formatDay(Math.floor(Date.parse(k.createdAt) / 1000)), `${Math.round(k.duration)} 秒`, `${k.views.toLocaleString()} 回`, k.game)
       : dots(at ? C.formatTime(k.offset) : '', `${Math.round(k.duration)} 秒`, `${k.views.toLocaleString()} 回`);
     const go = ofChannel ? ['clip-open', '配信で開く'] : ['clip-range', '範囲に入れる'];
-    return `<div class="ar-row" data-slug="${esc(k.slug)}">${img(k.thumbnail, 'ar-thumb')}<span class="ar-row-text">
+    const saved = !!savedClips()[k.slug];
+    return `<div class="ar-row ${saved ? 'saved' : ''}" data-slug="${esc(k.slug)}"><button type="button" class="ar-play" data-ar="clip-play" aria-label="再生">${img(k.thumbnail, 'ar-thumb')}</button><span class="ar-row-text">
       <a class="ar-name" href="https://clips.twitch.tv/${encodeURIComponent(k.slug)}" target="_blank" rel="noopener" title="Twitch で見る"><b>${esc(k.title)}</b></a>
-      <span class="muted">${meta}</span><span class="ar-btns">${at ? `<button type="button" class="small" data-ar="${go[0]}">${go[1]}</button>` : ''}
-      <button type="button" class="small" data-ar="clip-save">クリップを保存</button></span></span></div>`;
+      <span class="muted">${meta}</span><span class="ar-saved">ダウンロード済み</span><span class="ar-btns">${at ? `<button type="button" class="small" data-ar="${go[0]}">${go[1]}</button>` : ''}
+      <button type="button" class="small" data-ar="clip-save">${saved ? SAVE_AGAIN : 'クリップを保存'}</button></span></span></div>`;
   }
 
   // ---------- 右：動画の中 ----------
+
+  // 別のチャンネルを探したら、前の配信の中身とプレビューは片付ける
+  function closeScene() {
+    stopHighlights();
+    stopPreview();
+    scene = null;
+    $('ar-detail').hidden = true;
+    $('ar-detail').innerHTML = '';
+  }
 
   function openScene(v, range) {
     stopHighlights();
@@ -360,7 +424,7 @@ const Archive = (() => {
       platform: v.platform, id: v.id, url: v.url, title: v.title || '', duration: v.duration || 0, date: v.date || '',
       thumbnail: v.thumbnail || '', channel: v.channel || '', description: '', infoError: '',
       chapters: [], clips: null, note: '', highlights: null, hlError: '',
-      tab: twitch ? 'views' : 'peaks', shown: LIST_STEP, start: null, end: null,
+      tab: twitch ? 'clips' : 'peaks', shown: LIST_STEP, start: null, end: null,
     };
     scene = s;
     $('ar-detail').hidden = false;
@@ -376,6 +440,7 @@ const Archive = (() => {
         <input id="ar-start" placeholder="開始 1:23:45" aria-label="開始" autocomplete="off"><span>〜</span>
         <input id="ar-end" placeholder="終了 1:25:00" aria-label="終了" autocomplete="off">
         <span class="muted" id="ar-length"></span>
+        <button type="button" data-ar="play-range">開始から再生</button>
         <button type="button" data-ar="widen">前後を ${CLIP_PAD} 秒ひろげる</button>
         <button type="button" class="primary" data-ar="save-range">この範囲を保存</button>
       </div>
@@ -433,7 +498,7 @@ const Archive = (() => {
     $('ar-head').innerHTML = `<div class="ar-head">${img(s.thumbnail, 'ar-thumb big')}<div class="ar-head-text">
       <h3 class="ar-name">${esc(s.title || (s.infoError ? s.url : '読み込んでいます…'))}</h3>
       <p class="muted">${dots(C.formatDay(s.date), s.duration ? C.formatTime(s.duration) : '')}</p>
-      <div class="ar-btns"><button type="button" data-ar="save-all">全部を保存</button>
+      <div class="ar-btns"><button type="button" data-ar="play-scene">▶ プレビュー</button><button type="button" data-ar="save-all">全部を保存</button>
         <a href="${esc(s.url)}" target="_blank" rel="noopener">${s.platform === 'twitch' ? 'Twitch' : 'YouTube'} で見る</a></div></div></div>
       ${NO_CLIP_WORDS.some((w) => text.includes(w)) ? '<p class="ar-warn">概要欄に、切り抜き・転載を断る文があります</p>' : ''}
       ${s.infoError ? `<p class="ar-warn">${esc(s.infoError)}</p>` : ''}
@@ -486,14 +551,13 @@ const Archive = (() => {
   function renderSceneList() {
     const s = scene;
     const tab = (key, label) => `<button type="button" class="filter-chip ${s.tab === key ? 'active' : ''}" data-ar="scene-tab" data-tab="${key}">${label}</button>`;
-    $('ar-scene-tabs').innerHTML = `${s.platform === 'twitch' ? tab('views', 'クリップ（再生数順）') + tab('time', 'クリップ（時間順）') : ''}${tab('peaks', '盛り上がり')}`;
+    $('ar-scene-tabs').innerHTML = `${s.platform === 'twitch' ? tab('clips', 'クリップ') : ''}${tab('peaks', '盛り上がり')}`;
     $('ar-scene-list').innerHTML = s.tab === 'peaks' ? peaksHtml(s) : sceneClipsHtml(s);
   }
 
   function sceneClipsHtml(s) {
-    const at = (c) => c.offset ?? Number.MAX_SAFE_INTEGER; // 位置の分からない物は最後
-    const list = [...(s.clips ?? [])].sort(s.tab === 'views' ? (a, b) => b.views - a.views : (a, b) => at(a) - at(b));
-    return `${s.note ? `<p class="muted ar-note">${esc(s.note)}</p>` : ''}
+    const list = C.sortClips(s.clips, sceneSort());
+    return `${list.length ? sortHtml(['new', 'old', 'views', 'time'], sceneSort()) : ''}${s.note ? `<p class="muted ar-note">${esc(s.note)}</p>` : ''}
       ${list.slice(0, s.shown).map((c) => clipRow(c, false)).join('')}${moreButton(list.length, s.shown, 'more-scene')}`;
   }
 
@@ -505,6 +569,7 @@ const Archive = (() => {
     }
     return s.highlights.peaks.map((p, i) => `<div class="ar-row"><span class="ar-row-text"><b>${C.formatTime(p.start)}〜${C.formatTime(p.end)}</b>
       <span class="muted">コメント 約 ${p.comments.toLocaleString()} 件${p.reactions ? `・笑い・驚き ${p.reactions.toLocaleString()} 件` : ''}</span></span>
+      <button type="button" class="small" data-ar="peak-play" data-i="${i}">再生</button>
       <button type="button" class="small" data-ar="peak" data-i="${i}">範囲に入れる</button></div>`).join('') || '<p class="muted ar-note">盛り上がりは見つかりませんでした</p>';
   }
 
@@ -548,6 +613,29 @@ const Archive = (() => {
     hlTimer = null;
   }
 
+  // ---------- プレビュー ----------
+
+  // v: { platform, kind, id, url, title }、at: 始める秒。YouTube・Twitch の再生画面をそのまま出す
+  function preview(v, at = 0) {
+    const box = $('ar-player');
+    box.innerHTML = `<div class="ar-player-head"><b class="ar-name">${esc(v.title)}</b>
+      <a href="${esc(v.url)}" target="_blank" rel="noopener">${v.platform === 'twitch' ? 'Twitch' : 'YouTube'} で見る</a>
+      <button type="button" class="ghost small" data-ar="stop" aria-label="プレビューを閉じる">✕</button></div>
+      <iframe src="${esc(C.embedUrl(v, at, location.hostname))}" title="プレビュー" referrerpolicy="strict-origin-when-cross-origin"
+        allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
+    box.hidden = false;
+    $('ar-player').parentElement.scrollTop = 0;
+    box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  // 隠すだけでは音が鳴り続けるので、再生画面ごと消す
+  function stopPreview() {
+    $('ar-player').hidden = true;
+    $('ar-player').innerHTML = '';
+  }
+
+  const previewScene = (at) => preview({ platform: scene.platform, kind: 'video', id: scene.id, url: scene.url, title: scene.title || scene.url }, at);
+
   // ---------- 保存 ----------
 
   const splitOn = () => prefGet('archiveSplit', '1') === '1';
@@ -564,7 +652,8 @@ const Archive = (() => {
     const plain = (t) => (t ?? '').replace(/^@/, '').trim().toLowerCase();
     const isIt = (client) => (handle && plain(parseSocial(platform, clientLinks(client)[platform])) === plain(handle))
       || (name && plain(client) === plain(name));
-    autoClient = priceClientNames().find(isIt) ?? null;
+    const chosen = channel?.client && handle && plain(channel.handle) === plain(handle) ? channel.client : null;
+    autoClient = chosen ?? priceClientNames().find(isIt) ?? null;
     renderSaveDir();
   }
 
@@ -659,6 +748,7 @@ const Archive = (() => {
       if (p.status !== 'completed') { finish(job, 'error', p.error || '保存できませんでした'); return; }
       job.file = p.filename || '';
       finish(job, 'done', '');
+      if (job.clip) markSaved(job.clip);
       // 履歴に残すのは全部を保存した時だけ（パネルと同じ。範囲とクリップは、頭が配信の 0 秒ではないので時刻がずれる）
       if (job.whole) {
         call('/register', { id: job.id, platform: job.platform, url: job.url, title: job.title, filePath: job.file }).catch(() => {});
@@ -745,8 +835,19 @@ const Archive = (() => {
       platform: 'twitch', id: plainId(clip.videoId), url: `https://www.twitch.tv/videos/${plainId(clip.videoId)}`, title: clip.videoTitle, channel: channel.name, handle: channel.handle,
     }, around(clip, 0)),
     'clip-range': ({ clip }) => setPick(around(clip, scene.duration)),
+    'clip-play': ({ clip }) => preview({ platform: 'twitch', kind: 'clip', id: clip.slug, url: `https://clips.twitch.tv/${clip.slug}`, title: clip.title }),
+    'play-scene': () => previewScene(0),
+    'play-range': () => previewScene(C.parseTime($('ar-start').value) ?? 0),
+    'peak-play': ({ i }) => previewScene(scene.highlights.peaks[i].start),
+    stop: stopPreview,
+    sort: ({ b }) => {
+      if (b.closest('#ar-detail')) { prefSet('archiveSceneSort', b.dataset.sort); scene.shown = LIST_STEP; renderSceneList(); return; }
+      prefSet('archiveSort', b.dataset.sort);
+      channel.clips.shown = LIST_STEP;
+      renderList();
+    },
     'clip-save': ({ clip, b }) => addJob({
-      url: `https://clips.twitch.tv/${clip.slug}`, title: clip.title, detail: `クリップ ${Math.round(clip.duration)} 秒`,
+      clip: clip.slug, url: `https://clips.twitch.tv/${clip.slug}`, title: clip.title, detail: `クリップ ${Math.round(clip.duration)} 秒`,
       folder: folderFor(b.closest('#ar-detail') ? scene.channel : channel.name),
     }),
     'scene-tab': ({ b }) => { scene.tab = b.dataset.tab; scene.shown = LIST_STEP; renderSceneList(); },
@@ -798,6 +899,9 @@ const Archive = (() => {
       prefSet('archiveSplit', t.checked ? '1' : '0');
     } else if (t.id === 'ar-platform') {
       prefSet('archivePlatform', t.value);
+      searchClient();
+    } else if (t.id === 'ar-q-client') {
+      searchClient();
     } else if (t.id === 'ar-period') {
       channel.period = t.value;
       if (t.value === 'custom' && !channel.from) { channel.from = addDays(todayStr(), -7); channel.to = todayStr(); }
@@ -810,6 +914,7 @@ const Archive = (() => {
 
   // 手で打っている間は欄を書き換えず、線と長さだけ直す
   function onInput({ target: t }) {
+    if (t.id === 'ar-q') $('ar-q-client').value = ''; // 文字で探す時は、クライアントの選択を外す
     if (t.id !== 'ar-start' && t.id !== 'ar-end') return;
     scene.start = C.parseTime($('ar-start').value);
     scene.end = C.parseTime($('ar-end').value);
@@ -824,17 +929,18 @@ const Archive = (() => {
     view.addEventListener('click', onClick);
     view.addEventListener('change', onChange);
     view.addEventListener('input', onInput);
-    $('ar-search').addEventListener('submit', (e) => { e.preventDefault(); search($('ar-q').value); });
+    $('ar-search').addEventListener('submit', (e) => { e.preventDefault(); if ($('ar-q-client').value) searchClient(); else search($('ar-q').value); });
   }
 
   // タブを開いた時と、データが変わった時に呼ばれる（打っている欄は作り直さない）
   function render() {
     renderChips();
+    renderClientSearch();
     renderSaveDir();
     ready();
   }
 
   const ready = () => { if (server.state === 'unknown') connect(); };
 
-  return { init, render, ready, isReady, setupHtml, act: (key) => ACTS[key]({}), request: call, errText, avatarOf, pickFolder };
+  return { init, render, stopPreview, ready, isReady, setupHtml, act: (key) => ACTS[key]({}), request: call, errText, avatarOf, pickFolder };
 })();

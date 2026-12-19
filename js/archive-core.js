@@ -139,5 +139,28 @@ const ArchiveCore = (() => {
     return d.getFullYear() + "/" + two(d.getMonth() + 1) + "/" + two(d.getDate());
   }
 
-  return { parseTime, formatTime, checkRange, widen, pickOnLine, downsample, parseDay, periodRange, isOlderVersion, parseUrl, saveFolder, isFolderPath, formatDay };
+  /** クリップを並べ替えた写し。new: 新しい順、old: 古い順、views: 再生回数順、time: 配信の時間順（位置の分からない物は最後） */
+  function sortClips(list, order) {
+    var at = function(c) { return Date.parse(c.createdAt) || 0; };
+    var pos = function(c) { return c.offset === null || c.offset === undefined ? Infinity : c.offset; };
+    var by = {
+      "new": function(a, b) { return at(b) - at(a); },
+      old: function(a, b) { return at(a) - at(b); },
+      time: function(a, b) { return pos(a) === pos(b) ? 0 : pos(a) - pos(b); }
+    }[order] || function(a, b) { return b.views - a.views; };
+    return (list || []).slice().sort(by);
+  }
+
+  /** アプリの中で再生する画面の URL。v: { platform, kind: video / clip, id }、at: 始める秒、host: このページのホスト名（Twitch に要る） */
+  function embedUrl(v, at, host) {
+    var t = Math.max(0, Math.floor(at || 0)), id = encodeURIComponent(v.id), parent = "&parent=" + encodeURIComponent(host);
+    if (v.kind === "clip") return "https://clips.twitch.tv/embed?clip=" + id + parent + "&autoplay=true&muted=false";
+    if (v.platform === "twitch") {
+      return "https://player.twitch.tv/?video=" + id + parent + "&autoplay=true&muted=false&time="
+        + Math.floor(t / 3600) + "h" + Math.floor(t % 3600 / 60) + "m" + t % 60 + "s";
+    }
+    return "https://www.youtube-nocookie.com/embed/" + id + "?autoplay=1&start=" + t;
+  }
+
+  return { sortClips, embedUrl, parseTime, formatTime, checkRange, widen, pickOnLine, downsample, parseDay, periodRange, isOlderVersion, parseUrl, saveFolder, isFolderPath, formatDay };
 })();
