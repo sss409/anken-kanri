@@ -110,7 +110,7 @@ def main():
     check('追加の直後の変更も取り込まれる', p['progress'] == 'つぎ' and 'conflict' not in out, out)
     # 依頼メッセージ（改行も残る）：add で入れ・set で変え・写しから show で読める
     req1 = 'お世話になっております！\n1:23:45〜1:25:10 をショートに'
-    claude('add', '--client', 'サンプル客A', '--title', '1122_依頼', '--kind', 'short', '--due', '2026-11-27', '--price', '5000', '--request', req1)
+    claude('add', '--client', 'サンプル客A', '--title', '1122_依頼', '--kind', 'short', '--due', '2026-11-27', '--start', '2026-11-21', '--price', '5000', '--request', req1)
     app()
     p = next(p for p in appdata()['projects'] if p['title'] == '1122_依頼')
     check('add の依頼メッセージをアプリが取り込む', p.get('request') == req1, p)

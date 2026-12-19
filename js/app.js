@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.35.4';
+const APP_VERSION = '0.36.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1015,6 +1015,7 @@ function projectRow(p, { mode }) {
       title="${p.stage === stage ? 'もう一度押すと一つ前に戻す' : tip}">${label}</button>`;
   const actions = mode === 'active'
     ? `<div class="stage-btns">
+        ${stageBtn('cut', 'カット済み', 'カットが終わった（AI が受け取って、初稿の確認ページまで進める）')}
         ${stageBtn('draft', '初稿', '初稿を出した')}
         ${stageBtn('revision', '修正', '修正の依頼が来た')}
         <button class="btn-done" data-done="${p.id}" title="完了済みに移す">完了</button>
@@ -1077,6 +1078,7 @@ function projectCard(p) {
       </div>
       <div class="title" title="${esc(p.title)}">${esc(p.title) || '<span class="muted">（案件名なし）</span>'}</div>
       <div class="pc-btns">
+        ${stageBtn('cut', 'カット済み', 'カットが終わった（AI が受け取って、初稿の確認ページまで進める）')}
         ${stageBtn('draft', '初稿', '初稿を出した')}
         ${stageBtn('revision', '修正', '修正の依頼が来た')}
         <button class="btn-done" data-done="${p.id}" title="完了済みに移す">完了</button>
@@ -1148,6 +1150,7 @@ function detailHtml(p) {
         ${item('着手日', shortDate(p.startDate))}
         ${item('納期', shortDate(p.dueDate))}
         ${item('請求月', monthLabel(p.billingMonth))}
+        ${item('カット済み', p.cutAt ? shortDate(p.cutAt) : '')}
         ${item('初稿提出', p.draftAt ? shortDate(p.draftAt) : '')}
         ${item('修正の依頼', p.revisionAt ? shortDate(p.revisionAt) : '')}
         ${item('完了', p.completedAt ? shortDate(p.completedAt.slice(0, 10)) : '')}
@@ -1165,7 +1168,7 @@ function detailHtml(p) {
       ${sec('提出した動画', deliveries ? `<ul class="delivery-list pd-deliveries">${deliveries}</ul>` : '')}
       ${sec('クライアントのアイコン', clientIconForm(p.client))}`,
     foot: `
-      ${active ? `<div class="stage-btns">${stageBtn('draft', '初稿')}${stageBtn('revision', '修正')}<button class="btn-done" data-done="${p.id}">完了</button></div>`
+      ${active ? `<div class="stage-btns">${stageBtn('cut', 'カット済み')}${stageBtn('draft', '初稿')}${stageBtn('revision', '修正')}<button class="btn-done" data-done="${p.id}">完了</button></div>`
     : `<button class="ghost small" data-undone="${p.id}">進行中に戻す</button>`}
       <div class="pd-foot-right">
         <button class="ghost small" data-project-invoice="${p.id}">${projectSnapshot(p) ? '請求書を見る' : '請求書'}</button>
@@ -1199,6 +1202,7 @@ function renderActiveList() {
   const byStage = (s) => active.filter((p) => (p.stage ?? null) === s).length;
   const parts = [
     `作業中 ${byStage(null)}`,
+    byStage('cut') ? `カット済み ${byStage('cut')}` : '',
     byStage('draft') ? `初稿提出 ${byStage('draft')}` : '',
     byStage('revision') ? `修正中 ${byStage('revision')}` : '',
     overdue ? `納期切れ ${overdue}` : '',
@@ -1241,9 +1245,9 @@ async function markDone(id) {
   showToast(`「${p.title || p.client}」を完了済みに移しました`, () => upsert({ ...byId(id), ...before }));
 }
 
-// ---------- 進み具合（初稿・修正） ----------
+// ---------- 進み具合（カット済み・初稿・修正） ----------
 
-const STAGE_LABEL = { draft: '初稿提出', revision: '修正中' };
+const STAGE_LABEL = { cut: 'カット済み', draft: '初稿提出', revision: '修正中' };
 
 function stageTag(p) {
   if (!p.stage) return '';
@@ -1251,7 +1255,6 @@ function stageTag(p) {
   return `<span class="stage-tag ${p.stage}">${STAGE_LABEL[p.stage]}${at ? ` ${shortDate(at)}` : ''}</span>`;
 }
 
-// 押した日を記録して進み具合を変える。同じボタンをもう一度押したら一つ前に戻す（修正中→初稿提出→作業中）
 // 進行メモ（Claude の秘書が書いたものは、押さえたときにそう出す）
 function progressTag(p) {
   if (!p.progress) return '';
@@ -1259,10 +1262,18 @@ function progressTag(p) {
   return `<span class="progress-tag" title="${esc(p.progress + by)}">${esc(p.progress)}</span>`;
 }
 
+// 一つ前の段階（修正中→初稿提出→カット済み→作業中。押していない段階は飛ばす）
+function prevStage(p) {
+  const order = ['cut', 'draft', 'revision'];
+  return order.slice(0, order.indexOf(p.stage)).reverse().find((s) => p[`${s}At`]) ?? null;
+}
+
+// 押した日を記録して進み具合を変える。同じボタンをもう一度押したら一つ前に戻す
+// カット済みの取り消しは日付も消す（PC の見回りが cutAt の有無で AI への受け渡し・取り消しを見分ける）
 async function toggleStage(id, stage) {
   const p = byId(id);
   if (!p) return;
-  if (p.stage === stage) await upsert({ ...p, stage: stage === 'revision' && p.draftAt ? 'draft' : null });
+  if (p.stage === stage) await upsert({ ...p, stage: prevStage(p), ...(stage === 'cut' ? { cutAt: null } : {}) });
   else await upsert({ ...p, stage, [`${stage}At`]: todayStr() });
 }
 

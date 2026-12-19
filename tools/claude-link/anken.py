@@ -48,8 +48,8 @@ BACKUP = WORK / 'backup'
 LOG = WORK / 'log.txt'
 BY = os.environ.get('ANKEN_BY', '秘書')
 
-STAGES = {'作業中': None, '初稿提出': 'draft', '修正中': 'revision', '完了': 'done'}
-STAGE_OF_APP = {None: '作業中', 'draft': '初稿提出', 'revision': '修正中'}
+STAGES = {'作業中': None, 'カット済み': 'cut', '初稿提出': 'draft', '修正中': 'revision', '完了': 'done'}
+STAGE_OF_APP = {None: '作業中', 'cut': 'カット済み', 'draft': '初稿提出', 'revision': '修正中'}
 RESULT_LABEL = {'applied': '取り込み済み', 'partial': '一部取り込み', 'already': '取り込み済み（同じ値）',
                 'conflict': '競合（アプリの値を残した）', 'skipped': '取り込まれず', 'error': 'エラー'}
 KIND_LABEL = {'short': 'ショート', 'long': 'ロング'}
@@ -348,6 +348,8 @@ def stage_fields(label: str, p: dict | None) -> dict:
     out = {'status': 'active', 'completedAt': None, 'stage': st}
     if st and not (p or {}).get(f'{st}At'):
         out[f'{st}At'] = today()
+    if not st and (p or {}).get('cutAt'):
+        out['cutAt'] = None   # 作業中に戻す＝カット済みの取り消し（見回りが AI の作業を取り消す）
     return out
 
 
