@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.39.0';
+const APP_VERSION = '0.40.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -21,6 +21,7 @@ const state = {
   calMonth: monthOf(todayStr()),
   dirMonth: monthOf(todayStr()),
   billMonth: monthOf(todayStr()),
+  unpublishedOnly: false, // 完了済みタブで、公開がまだの物だけ見る
   doneMonth: monthOf(todayStr()), // 完了済みタブで見る月（'all'＝すべての月をまとめて）
   showDoneOnCal: false,
 };
@@ -1057,6 +1058,7 @@ function projectRow(p, { mode }) {
           ${mode === 'active' ? progressTag(p) : ''}
           ${requestTag(p)}
           ${deliveryTag(p)}
+          ${publishTag(p)}
           ${editorTag(p)}
           ${p.invoicedAt ? `<span class="issued-tag" title="案件別の請求書を発行済み">請求書発行 ${shortDate(p.invoicedAt)}</span>` : ''}
         </div>
@@ -1190,6 +1192,7 @@ function detailHtml(p) {
       ${sec('メモ', p.memo ? text(p.memo) : '')}
       ${sec('依頼メッセージ', p.request ? text(p.request) : '')}
       ${sec('提出した動画', deliveries ? `<ul class="delivery-list pd-deliveries">${deliveries}</ul>` : '')}
+      ${sec('公開', publishSection(p))}
       ${sec('クライアントのアイコン', clientIconForm(p.client))}`,
     foot: `
       ${active ? `<div class="stage-btns">${stageBtn('cut', 'カット済み')}${stageBtn('draft', '初稿')}${stageBtn('revision', '修正')}<button class="btn-done" data-done="${p.id}">完了</button></div>`
@@ -1204,10 +1207,12 @@ function detailHtml(p) {
 function renderDetail() {
   const p = byId(state.detailId);
   if (!p) { if ($('project-detail').open) $('project-detail').close(); return; }
+  const typed = $('publish-url')?.dataset.for === p.id ? $('publish-url').value : ''; // 同期で描き直しても、書きかけの URL を残す
   const h = detailHtml(p);
   $('project-detail-head').innerHTML = h.head;
   $('project-detail-body').innerHTML = h.body;
   $('project-detail-foot').innerHTML = h.foot;
+  $('publish-url').value = typed;
 }
 
 function openDetail(id) {
@@ -1428,11 +1433,16 @@ function renderDoneList() {
   const all = state.doneMonth === 'all';
   $('done-label').textContent = all ? 'すべての月' : monthLabel(state.doneMonth);
   $('done-all').classList.toggle('active', all);
+  const unpublished = state.projects.filter(isUnpublished).length;
+  $('done-unpublished').textContent = `未公開だけ ${unpublished}`;
+  $('done-unpublished').hidden = !unpublished && !state.unpublishedOnly;
+  $('done-unpublished').classList.toggle('active', state.unpublishedOnly);
   const done = state.projects
-    .filter((p) => p.status === 'done' && (all || doneMonthOf(p) === state.doneMonth))
+    .filter((p) => p.status === 'done' && (all || doneMonthOf(p) === state.doneMonth) && (!state.unpublishedOnly || isUnpublished(p)))
     .sort((a, b) => (b.completedAt ?? '').localeCompare(a.completedAt ?? '') || compareClients(a.client, b.client));
   if (!done.length) {
-    $('done-list').innerHTML = all
+    $('done-list').innerHTML = state.unpublishedOnly ? '<p class="empty">公開がまだの案件はありません。</p>'
+      : all
       ? '<p class="empty">完了した案件はまだありません。進行中の一覧で「完了」を押すとここに移ります。</p>'
       : `<p class="empty">${monthLabel(state.doneMonth)}に完了した案件はありません。</p>`;
     return;
@@ -2481,6 +2491,10 @@ function bindGlobal() {
   document.addEventListener('click', (e) => {
     const r = e.target.closest('[data-request]');
     if (r) { openRequest(r.dataset.request); return; }
+    const pub = e.target.closest('[data-publish]');
+    if (pub) { handlePublish(pub); return; }
+    const od = e.target.closest('[data-open-detail]');
+    if (od) { openDetail(od.dataset.openDetail); return; }
     const t = e.target.closest('[data-open-file],[data-copy-path],[data-make-invoice],[data-project-invoice],[data-project-paid],[data-stage],[data-done],[data-undone],[data-edit],[data-inv],[data-bill-month],[data-client-filter],[data-editor-filter]');
     if (!t) {
       // 行・カードの何も無い所（ボタンやリンクの外）を押したら詳細を開く
@@ -2534,6 +2548,12 @@ function bindGlobal() {
   }));
   $('done-today').addEventListener('click', () => { state.doneMonth = monthOf(todayStr()); renderDoneList(); });
   $('done-all').addEventListener('click', () => { state.doneMonth = 'all'; renderDoneList(); });
+  // 未公開は月をまたいで残るので、押した時はすべての月から出す
+  $('done-unpublished').addEventListener('click', () => {
+    state.unpublishedOnly = !state.unpublishedOnly;
+    state.doneMonth = state.unpublishedOnly ? 'all' : monthOf(todayStr());
+    renderDoneList();
+  });
   $('btn-copy-director').addEventListener('click', copyDirector);
   $('btn-copy-billing').addEventListener('click', copyBilling);
   $('toast-undo').addEventListener('click', async () => {

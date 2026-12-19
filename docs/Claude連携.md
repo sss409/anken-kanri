@@ -142,6 +142,16 @@ python anken.py restore 1120_テスト
 - 1 本の中身: `path`・`name`・`label`（【初稿】→ 初稿、【修正版】→ 修正版、【横動画】→ 横動画、フォルダ名で合った物はファイル名、印が無ければ「提出」）・`size`（バイト）・`at`（ファイルの更新日時 `YYYY-MM-DDTHH:MM`）。古い順に 12 本まで
 - アプリでは見るだけ（一覧の「▶ 提出 …」と入力画面の「提出した動画」。押すとパスをコピー）。写しが 0.19.0 より前なら受け箱に書かない
 
+### 公開の記録（0.40.0）
+
+| コマンド | すること |
+|---|---|
+| `publish --file <json> [--dry-run]` | `{案件id: {published, publishCheck}}` をまとめて案件に入れる。反応分析部の `pub_watch.py` が使う（毎日 13:00 と、2 時間ごと） |
+
+- `published`: `{by: auto か hand, youtube?: {id, url, title, at}, x?: {…}, none?: true, not?: [動画id]}`。`none` は公開しない、`not` は「違う」と言われた動画
+- `publishCheck`: `{since, cands: [{id, url, title, at}], noFile?: true}`。見張りだけが書く。`since` は最後の提出か完了の日、`noFile` は提出ファイルの記録が無く長さで確かめられない物
+- アプリで手で決めた物（`by: hand`）は上書きしない。写しが 0.40.0 より前なら受け箱に書かない
+
 ### 受け箱の操作（パッチ）
 
 | op | 中身 | アプリの当て方 |
