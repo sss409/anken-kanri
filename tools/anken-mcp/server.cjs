@@ -265,7 +265,7 @@ async function saveData(ours) {
 
 // ---------- 見せ方 ----------
 const yen = (n) => '¥' + Math.round(Number(n) || 0).toLocaleString('ja-JP');
-const STAGE = { null: '作業中', draft: '初稿提出', revision: '修正中' };
+const STAGE = { null: '作業中', cut: 'カット済み', draft: '初稿提出', revision: '修正中' };
 const stageOf = (p) => (p.status === 'done' ? `完了${p.completedAt ? ' ' + p.completedAt : ''}` : STAGE[p.stage ?? null] ?? p.stage);
 const kindOf = (p) => (p.kind === 'short' ? 'ショート' : p.kind === 'long' ? '横動画' : p.kind ?? '');
 const shortId = (id) => String(id).slice(0, 8);
@@ -505,7 +505,7 @@ const TOOLS = [
   },
   {
     name: 'anken_update', title: '案件を直す（2 段）',
-    description: '案件の項目を変える（納期・単価・本数・メモ・進行メモ・段階など）。stage は null（作業中）・draft（初稿提出）・revision（修正中）。完了は anken_complete を使う。1 回目は下見だけ。',
+    description: '案件の項目を変える（納期・単価・本数・メモ・進行メモ・段階など）。stage は null（作業中）・cut（カット済み。入れると PC の AI が受け取って編集を始める）・draft（初稿提出）・revision（修正中）。完了は anken_complete を使う。1 回目は下見だけ。',
     inputSchema: S({
       project: PROJECT_ARG,
       changes: { type: 'object', description: '変える項目と新しい値。使える項目: {FIELDS}', additionalProperties: true },
@@ -518,14 +518,15 @@ const TOOLS = [
         if (!App.FIELDS.includes(k)) throw new UserError(`${k} は変えられない項目です（使える項目: ${App.FIELDS.join('・')}）`);
         let val = v;
         if (['startDate', 'dueDate'].includes(k)) val = normDate(v, k);
-        if (['draftAt', 'revisionAt', 'completedAt', 'invoicedAt'].includes(k)) val = normDate(v, k, { allowNull: true });
+        if (['cutAt', 'draftAt', 'revisionAt', 'completedAt', 'invoicedAt'].includes(k)) val = normDate(v, k, { allowNull: true });
         if (k === 'billingMonth' && !MONTH_RE.test(String(v))) throw new UserError('billingMonth は YYYY-MM の形で');
-        if (k === 'stage' && ![null, 'draft', 'revision'].includes(v)) throw new UserError('stage は null・draft・revision のどれか');
+        if (k === 'stage' && ![null, 'cut', 'draft', 'revision'].includes(v)) throw new UserError('stage は null・cut・draft・revision のどれか');
         if (k === 'status' && !['active', 'done'].includes(v)) throw new UserError('status は active か done');
         if (k === 'kind' && !['short', 'long'].includes(v)) throw new UserError('kind は short か long');
         if (App.REQUIRED.includes(k) && (val == null || val === '')) throw new UserError(`${k} は空にできません`);
         if (JSON.stringify(p[k] ?? null) !== JSON.stringify(val ?? null)) after[k] = val;
       }
+      if (after.stage === null && p.cutAt && !('cutAt' in after)) after.cutAt = null; // 作業中に戻す＝カット済みの取り消し
       if (after.stage && !p[`${after.stage}At`] && !(`${after.stage}At` in after)) after[`${after.stage}At`] = App.todayStr();
       if (!Object.keys(after).length) throw new UserError('いまの値と同じなので、変える所がありません');
       const before = Object.fromEntries(Object.keys(after).map((k) => [k, p[k] ?? null]));
