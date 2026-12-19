@@ -17,6 +17,7 @@
   .company  company [--dry-run] / link <jobファイル> <案件>
   提出   deliveries [--dry-run] [--all]（提出フォルダの動画を案件に入れる。company でも毎回する）
   開く   projectfiles [--dry-run]（PC の .prproj を案件に入れて、一覧に「開く」を出す。company でも毎回する）
+  公開   publish --file <json> [--dry-run]（YouTube・X に公開された動画を案件に入れる。反応分析部の pub_watch.py が使う）
 <案件> は id の先頭 6 文字以上か、案件名・クライアント名の一部。
 書き込む前に、写し・受け箱・書き換える jobs のファイルを <.company>/.anken/backup/<日時>/ に必ずコピーする。
 """
@@ -610,6 +611,61 @@ def cmd_deliveries(a) -> None:
                    '新しい版を公開して、アプリを開いて同期してから使ってください')
     save_patches(patches, m, ib)
     print('受け箱に追加しました')
+
+
+# ---------- 公開の記録（published・publishCheck、アプリ 0.40.0 から一覧に出る） ----------
+
+PUBLISH_APP = (0, 40, 0)
+PUBLISH_URL = re.compile(r'https://(www\.youtube\.com/(watch\?v=|shorts/)[\w-]{11}|x\.com/\w+/status/\d+)')
+
+
+def merge_published(cur: dict | None, new: dict) -> dict:
+    """オーナーが手で決めた物（by: hand）は残す。手で貼った同じ動画の題・公開日を埋めるのと、まだ空いているサイトを足すのだけ"""
+    if not cur or cur.get('by') != 'hand':
+        return new
+    out = dict(cur)
+    for site in ('youtube', 'x'):
+        v, old = new.get(site), cur.get(site)
+        if v and not cur.get('none') and v['id'] not in (cur.get('not') or []) and (not old or old.get('id') == v['id']):
+            out[site] = {**v, 'url': old['url']} if old else v
+    return out
+
+
+def publish_after(p: dict, row: dict) -> dict:
+    """1 件分の入力 {published?, publishCheck?} を確かめて、書く値にする"""
+    after = {}
+    for v in [(row.get('published') or {}).get(s) for s in ('youtube', 'x')] + (row.get('publishCheck') or {}).get('cands', []):
+        if v and not PUBLISH_URL.fullmatch(v.get('url') or ''):
+            raise Stop(f'公開の URL の形が違います: {v.get("url")}')
+    if row.get('published'):
+        after['published'] = merge_published(p.get('published'), row['published'])
+    if 'publishCheck' in row:
+        after['publishCheck'] = row['publishCheck']
+    return after
+
+
+def cmd_publish(a) -> None:
+    rows = json.loads(Path(a.file).read_text(encoding='utf-8'))
+    if not a.dry_run:
+        run_drive_sync(quiet_missing=True)   # オーナーが今決めた物を読んでから書く
+    m, ib = load_mirror(), load_inbox()
+    if not a.dry_run and app_version(m) < PUBLISH_APP:
+        raise Stop(f'公開の記録はアプリ v{".".join(map(str, PUBLISH_APP))} 以降が取り込みます。写しは v{m.get("appVersion") or "?"} が書いたもの')
+    ps = {p['id']: p for p in projects_view(m, ib)}
+    patches = []
+    for pid, row in rows.items():
+        patch = make_update(m, ib, pid, publish_after(ps[pid], row), '公開の見張り') if pid in ps else None
+        if patch:
+            patches.append(patch)
+            print(f'{ps[pid]["client"]} {ps[pid]["title"]}: {json.dumps(patch["after"], ensure_ascii=False)}')
+    if not patches:
+        print('公開の記録に変わりはありません')
+    elif a.dry_run:
+        print('（--dry-run なので書いていません）')
+    else:
+        save_patches(patches, m, ib)
+        print(f'受け箱に追加しました（{len(patches)} 件）')
+
 
 # ---------- プロジェクトファイル（projectFile、アプリ 0.31.0 から一覧に「開く」が出る） ----------
 # 案件に .prproj のパスが入っていないと「開く」が出ない。手で入れなくて済むよう、
@@ -2765,6 +2821,8 @@ def main() -> int:
     sub.add_parser('sync', help='Claude から同期 1 回分（アプリを開かずに受け箱を取り込み、写しを新しくする。drive-sync.cjs）')
     s = sub.add_parser('deliveries', help='提出フォルダの動画を案件に入れる（--all で古い完了済みも）')
     s.add_argument('--dry-run', action='store_true'); s.add_argument('--all', action='store_true')
+    s = sub.add_parser('publish', help='YouTube・X に公開された動画を案件に入れる（pub_watch.py が使う）')
+    s.add_argument('--file', required=True, help='{案件id: {published, publishCheck}} の JSON'); s.add_argument('--dry-run', action='store_true')
     s = sub.add_parser('projectfiles', help='PC の .prproj を案件のプロジェクトファイルに入れる（一覧に「開く」が出る）')
     s.add_argument('--dry-run', action='store_true')
     s = sub.add_parser('link', help='jobs のファイルに案件を結び付ける'); s.add_argument('job'); s.add_argument('query')
@@ -2786,7 +2844,7 @@ def main() -> int:
          'billing': cmd_billing, 'bill': cmd_bill, 'director': cmd_director, 'calendar': cmd_calendar, 'clients': cmd_clients,
          'price': cmd_price, 'extra-item': cmd_extra_item, 'editor': cmd_editor, 'setting': cmd_setting, 'invoice': cmd_invoice,
          'export': cmd_export, 'import': cmd_import,
-         'company': cmd_company, 'daily': cmd_daily, 'sync': cmd_sync, 'deliveries': cmd_deliveries, 'projectfiles': cmd_projectfiles, 'link': cmd_link, 'work': cmd_work}[a.cmd](a)
+         'company': cmd_company, 'daily': cmd_daily, 'sync': cmd_sync, 'deliveries': cmd_deliveries, 'projectfiles': cmd_projectfiles, 'publish': cmd_publish, 'link': cmd_link, 'work': cmd_work}[a.cmd](a)
         sync_after_write()
     except Stop as e:
         print(f'止めました: {e}', file=sys.stderr)

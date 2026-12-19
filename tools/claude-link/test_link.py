@@ -395,6 +395,41 @@ def main():
     check('company が新しい提出を入れる', rc == 0 and '提出した動画 4 本' in out
           and (proj(x['id']).get('deliveries') or [{}])[-1].get('label') == '三稿', out)
 
+    # 公開の記録（published・publishCheck、0.40.0）
+    pf = tmp / 'publish.json'
+    yt = {'id': 'abcdefghijk', 'url': 'https://www.youtube.com/shorts/abcdefghijk', 'title': '公開した題', 'at': '2026-11-25'}
+
+    def publish(row, *opt):
+        pf.write_text(json.dumps({x['id']: row}, ensure_ascii=False), encoding='utf-8')
+        r = claude('publish', '--file', str(pf), *opt)
+        app()
+        return r
+    os.environ['FAKE_APP_VERSION'] = '0.39.0'; app(); del os.environ['FAKE_APP_VERSION']
+    pf.write_text(json.dumps({x['id']: {'published': {'by': 'auto', 'youtube': yt}}}), encoding='utf-8')
+    rc, out = claude('publish', '--file', str(pf))
+    check('アプリが 0.40.0 より前なら公開を書かない', rc == 1 and '0.40.0' in out, out)
+    app()
+    rc, out = publish({'published': {'by': 'auto', 'youtube': yt}}, '--dry-run')
+    check('publish --dry-run は書かない', rc == 0 and not proj(x['id']).get('published'), out)
+    chk = {'since': '2026-11-20', 'cands': [yt]}
+    rc, out = publish({'publishCheck': chk})
+    check('候補と待ち始めの日が入る', rc == 0 and proj(x['id']).get('publishCheck') == chk, out)
+    rc, out = publish({'published': {'by': 'auto', 'youtube': yt}})
+    check('見つけた公開が入る', rc == 0 and proj(x['id'])['published']['youtube'] == yt, out)
+    rc, out = publish({'published': {'by': 'auto', 'youtube': yt}})
+    check('同じ公開は書き直さない', rc == 0 and '変わりはありません' in out, out)
+    app({x['id']: {'published': {'by': 'hand', 'none': True}}})
+    publish({'published': {'by': 'auto', 'youtube': yt}})
+    check('手で「公開しない」にした物は上書きしない', proj(x['id'])['published'] == {'by': 'hand', 'none': True})
+    app({x['id']: {'published': {'by': 'hand', 'not': [yt['id']]}}})
+    publish({'published': {'by': 'auto', 'youtube': yt}})
+    check('「違う」と言われた動画は入れない', 'youtube' not in proj(x['id'])['published'])
+    app({x['id']: {'published': {'by': 'hand', 'youtube': {**yt, 'title': '', 'at': None}}}})
+    publish({'published': {'by': 'auto', 'youtube': yt}})
+    check('手で貼った動画の題と公開日を埋める', proj(x['id'])['published'] == {'by': 'hand', 'youtube': yt})
+    rc, out = publish({'published': {'by': 'auto', 'youtube': {**yt, 'url': 'javascript:alert(1)'}}})
+    check('変な URL は止める', rc == 1, out)
+
     # 作業枠（worklogs、0.21.0・0.23.0 で種類と休憩）
     os.environ['FAKE_APP_VERSION'] = '0.22.0'; app(); del os.environ['FAKE_APP_VERSION']
     rc, out = claude('work', 'start', '演出')
