@@ -427,6 +427,14 @@ def main():
     app({x['id']: {'published': {'by': 'hand', 'youtube': {**yt, 'title': '', 'at': None}}}})
     publish({'published': {'by': 'auto', 'youtube': yt}})
     check('手で貼った動画の題と公開日を埋める', proj(x['id'])['published'] == {'by': 'hand', 'youtube': yt})
+    xp = {'id': '1000000000000000001', 'url': 'https://x.com/someone/status/1000000000000000001', 'title': '投稿の文', 'at': '2026-11-24'}
+    both = {'since': '2026-11-20', 'cands': [], 'x': 'ok'}
+    publish({'published': {'by': 'auto', 'youtube': yt, 'x': xp}, 'publishCheck': both})
+    check('手で YouTube を決めた案件に、見つけた X を足す', proj(x['id'])['published'] == {'by': 'hand', 'youtube': yt, 'x': xp}
+          and proj(x['id'])['publishCheck'] == both)
+    app({x['id']: {'published': {'by': 'hand', 'youtube': yt, 'not': [xp['id']]}}})
+    publish({'published': {'by': 'auto', 'youtube': yt, 'x': xp}})
+    check('「違う」と言われた X の投稿は入れない', 'x' not in proj(x['id'])['published'])
     rc, out = publish({'published': {'by': 'auto', 'youtube': {**yt, 'url': 'javascript:alert(1)'}}})
     check('変な URL は止める', rc == 1, out)
 
