@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.48.0';
+const APP_VERSION = '0.49.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -2770,6 +2770,14 @@ function bindGlobal() {
     prefSet('theme', document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
     applyTheme();
   });
+  $('width-seg').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-width-pref]');
+    if (b) { prefSet('viewWidth', b.dataset.widthPref); applyWidth(); }
+  });
+  $('btn-width').addEventListener('click', () => {
+    prefSet('viewWidth', document.documentElement.dataset.width === 'narrow' ? 'wide' : 'narrow');
+    applyWidth();
+  });
   // 「自動」のときは、端末のライト／ダークの切り替えにその場で合わせる（裏にいた間に変わった分は、戻ってきたときに合わせる）
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') applyTheme(); });
@@ -2791,6 +2799,21 @@ function applyTheme() {
   btn.setAttribute('aria-label', btn.title);
 }
 
+// 画面の幅。最初の決定は明るさと同じく index.html の先頭。実際の幅は style.css の data-width で変わる
+function applyWidth() {
+  const narrow = prefGet('viewWidth', 'wide') === 'narrow';
+  document.documentElement.dataset.width = narrow ? 'narrow' : 'wide';
+  for (const b of $('width-seg').querySelectorAll('button')) b.classList.toggle('active', (b.dataset.widthPref === 'narrow') === narrow);
+  // 押したらどうなるかを絵で出す（今まん中なら外向き、広いなら内向きの矢印）
+  const btn = $('btn-width');
+  btn.innerHTML = narrow ? ICON_WIDEN : ICON_NARROW;
+  btn.title = narrow ? '画面の左右まで使う' : 'まん中に寄せる（前の幅）';
+  btn.setAttribute('aria-label', btn.title);
+}
+
+const widthIcon = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const ICON_WIDEN = widthIcon('M2.5 4v16M21.5 4v16M6 12h12M9 8.5 5.5 12 9 15.5M15 8.5l3.5 3.5-3.5 3.5');
+const ICON_NARROW = widthIcon('M9.5 4v16M14.5 4v16M1.5 12h5M4 9l3 3-3 3M22.5 12h-5M20 9l-3 3 3 3');
 const ICON_MOON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.6A8.5 8.5 0 0 1 9.4 3.5a8.5 8.5 0 1 0 11.1 11.1z" fill="currentColor"/></svg>';
 const ICON_SUN = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5" fill="currentColor"/>'
   + '<g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2'
@@ -2824,6 +2847,7 @@ async function init() {
   document.body.classList.add('director');
   $('app-version').textContent = `v${APP_VERSION}`;
   applyTheme();
+  applyWidth();
   state.showDoneOnCal = prefGet('calShowDone', '0') === '1';
   bindGlobal();
   bindForm();

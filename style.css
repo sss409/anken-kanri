@@ -97,6 +97,8 @@ h2 { font-size: 16px; }
 .header-tools { margin-left: auto; display: flex; gap: 6px; }
 
 main { padding: 20px 24px; }
+/* 「まん中」の幅（0.49.0）。:where() で包み、狭い画面の指定がそのまま勝つようにする */
+:where(html[data-width="narrow"]) main { padding: 20px; max-width: 1280px; margin: 0 auto; }
 .view { display: none; }
 .view.active { display: block; }
 #view-list.active { display: block; }
@@ -396,6 +398,9 @@ button.link { border: none; background: none; padding: 0; color: var(--accent); 
 .settings-btn:hover { color: var(--accent); }
 .settings-btn svg { width: 18px; height: 18px; display: block; }
 .theme-seg { grid-template-columns: repeat(3, 1fr); min-width: 210px; }
+.width-seg { grid-template-columns: repeat(2, 1fr); }
+/* 1100px より狭い画面は、どちらの幅でも見た目が同じなので出さない */
+@media (max-width: 1099.98px) { .width-btn, .set-row.width-row { display: none; } }
 .theme-seg button { padding: 7px 4px; text-align: center; font-size: 13px; }
 .theme-seg button.active { background: var(--accent-soft); color: var(--accent); }
 
@@ -534,6 +539,7 @@ body.invoice-open .fab { display: none; }
 .invoice-kind[data-mode="project"] { background: var(--long-soft); color: var(--long); }
 .iv-actions { display: flex; gap: 8px; }
 .iv-body { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 20px; padding: 20px; max-width: 1600px; margin: 0 auto; align-items: start; }
+:where(html[data-width="narrow"]) .iv-body { max-width: 1200px; }
 .iv-form { padding: 16px; display: flex; flex-direction: column; gap: 12px; position: sticky; top: 76px; }
 .iv-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 600; }
 .iv-form label small { font-weight: normal; }
@@ -1362,17 +1368,18 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .pd-foot-right { display: flex; gap: 6px; margin-left: auto; }
 .pd-edit { background: var(--accent); color: var(--surface); border: 1px solid var(--accent); font-weight: 700; }
 
-/* ---------- 広い画面で左右まで使う（0.48.0）。行が間延びしないよう、幅の分だけ列を増やす ---------- */
+/* ---------- 広い画面で左右まで使う（0.48.0）。行が間延びしないよう、幅の分だけ列を増やす。
+   「まん中」の幅（data-width="narrow"）では使わない。:where() は詳細度 0 なので、上書きの順番は変わらない ---------- */
 @media (min-width: 1100px) {
-  #project-form, #settings-view { --page-w: 1880px; }
-  #prices-view, #rules-view { --page-w: 1600px; }
-  #project-form .page-body, #settings-view .page-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; align-items: start; }
-  .page-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  :where(html:not([data-width="narrow"])) :is(#project-form, #settings-view) { --page-w: 1880px; }
+  :where(html:not([data-width="narrow"])) :is(#prices-view, #rules-view) { --page-w: 1600px; }
+  :where(html:not([data-width="narrow"])) :is(#project-form, #settings-view) .page-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; align-items: start; }
+  :where(html:not([data-width="narrow"])) .page-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
   .page-body > :not(.page-col) { grid-column: 1 / -1; }
-  .project-detail { --pd-w: 1880px; }
+  :where(html:not([data-width="narrow"])) .project-detail { --pd-w: 1880px; }
   #price-add-name { max-width: 480px; }
-  .pd-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
-  .pd-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  :where(html:not([data-width="narrow"])) .pd-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+  :where(html:not([data-width="narrow"])) .pd-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 }
 /* クライアントの枠が狭い時は、ボタンを次の段に下ろして日付とメモを読めるようにする */
 .client-section { container-type: inline-size; }
@@ -1381,7 +1388,7 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
   .client-section .project-row .actions .row-sub-btns { margin-left: auto; }
 }
 @media (min-width: 1500px) {
-  #active-list:not(.compact), .done-client { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :where(html:not([data-width="narrow"])) :is(#active-list:not(.compact), .done-client) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   #active-list > .empty, .done-client h4 { grid-column: 1 / -1; }
 }
 
@@ -1404,11 +1411,11 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .ar-cols:has(> .ar-list[hidden]) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "side" "detail"; }
 @media (min-width: 901px) { .ar-list { position: sticky; top: 70px; max-height: calc(100dvh - 84px); overflow-y: auto; } }
 @media (min-width: 1500px) {
-  .ar-cols { grid-template-columns: minmax(340px, 1fr) minmax(0, 1.4fr) minmax(420px, 1.1fr); grid-template-rows: auto; grid-template-areas: "list detail side"; }
-  .ar-cols:has(> .ar-detail[hidden]) { grid-template-columns: minmax(0, 2fr) minmax(420px, 1fr); grid-template-areas: "list side"; }
-  .ar-cols:has(> .ar-list[hidden]) { grid-template-columns: minmax(0, 2fr) minmax(420px, 1fr); grid-template-areas: "detail side"; }
-  .ar-side { position: sticky; top: 70px; max-height: calc(100dvh - 84px); overflow-y: auto; }
-  .ar-cols:has(> .ar-detail[hidden]) .ar-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); column-gap: 16px; }
+  :where(html:not([data-width="narrow"])) .ar-cols { grid-template-columns: minmax(340px, 1fr) minmax(0, 1.4fr) minmax(420px, 1.1fr); grid-template-rows: auto; grid-template-areas: "list detail side"; }
+  :where(html:not([data-width="narrow"])) .ar-cols:has(> .ar-detail[hidden]) { grid-template-columns: minmax(0, 2fr) minmax(420px, 1fr); grid-template-areas: "list side"; }
+  :where(html:not([data-width="narrow"])) .ar-cols:has(> .ar-list[hidden]) { grid-template-columns: minmax(0, 2fr) minmax(420px, 1fr); grid-template-areas: "detail side"; }
+  :where(html:not([data-width="narrow"])) .ar-side { position: sticky; top: 70px; max-height: calc(100dvh - 84px); overflow-y: auto; }
+  :where(html:not([data-width="narrow"])) .ar-cols:has(> .ar-detail[hidden]) .ar-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); column-gap: 16px; }
 }
 .ar-player { padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .ar-player-head { display: flex; align-items: center; gap: 8px; }

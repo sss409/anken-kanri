@@ -18,6 +18,10 @@
       try { pref = localStorage.getItem('theme') || 'auto'; } catch (e) { /* 読めなければ自動 */ }
       var dark = pref === 'dark' || (pref === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
       document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      // 画面の幅（wide＝左右まで使う / narrow＝まん中に寄せる）
+      var width = 'wide';
+      try { width = localStorage.getItem('viewWidth') || 'wide'; } catch (e) { /* 読めなければ広い幅 */ }
+      document.documentElement.dataset.width = width === 'narrow' ? 'narrow' : 'wide';
     })();
   </script>
 </head>
@@ -42,6 +46,7 @@
       <button class="ghost icon-btn private-btn" id="btn-private" aria-pressed="false">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M4 20 20 4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
       </button>
+      <button class="ghost icon-btn theme-btn width-btn" id="btn-width"></button>
       <button class="ghost icon-btn theme-btn" id="btn-theme"></button>
       <!-- 設定はメニューではなく、別の画面（設定画面）で行う -->
       <button class="ghost icon-btn settings-btn" id="btn-settings" aria-label="設定" title="設定">
@@ -638,6 +643,13 @@
             <button data-theme-pref="auto">自動</button>
             <button data-theme-pref="light">ライト</button>
             <button data-theme-pref="dark">ダーク</button>
+          </div>
+        </div>
+        <div class="set-row width-row">
+          <div class="set-text">画面の幅<small>「広い」は左右まで使って列を増やします。「まん中」は 0.47 までの幅です（この端末だけ）。ヘッダーの矢印のボタンでも切り替えられます</small></div>
+          <div class="segmented theme-seg width-seg" id="width-seg">
+            <button data-width-pref="wide">広い</button>
+            <button data-width-pref="narrow">まん中</button>
           </div>
         </div>
         <div class="set-row">
