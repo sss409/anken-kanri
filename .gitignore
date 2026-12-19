@@ -5,4 +5,5 @@ src/
 dist/
 .claude/
 tools/open-file/open_file.log
+tools/open-file/archive-server.txt
 __pycache__/

@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.45.0';
+const APP_VERSION = '0.46.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -423,6 +423,7 @@ function renderAll() {
   if (state.tab === 'prices') renderPricesTab();
   if (state.tab === 'director') renderDirector();
   if (state.tab === 'work') renderWork();
+  if (state.tab === 'archive') Archive.render();
   // 記録している間は、どのタブにいてもタブの印と上の帯で分かるように
   $('tabs').querySelector('[data-tab="work"]')?.classList.toggle('running', !!workRunning());
   renderWorkStrip();
@@ -2717,6 +2718,7 @@ async function init() {
   bindExtraItems();
   bindEditorList();
   bindWork();
+  Archive.init();
   resetForm();
   state.settings = loadSettingsLocal();
   state.projects = await loadAll();
@@ -2730,7 +2732,7 @@ async function init() {
   state.quotes = new Map((await loadQuotes()).map((r) => [r.id, r]));
   applyPrivate(prefGet('private', '0') === '1'); // 描く前に見張りを始める（名前・金額が一瞬も出ないように）
   const tab = prefGet('tab', 'list');
-  setTab(['list', 'work', 'clients', 'calendar', 'billing', 'quotes', 'done', 'prices', 'director'].includes(tab) ? tab : 'list');
+  setTab(['list', 'work', ...(canOpenLocal() ? ['archive'] : []), 'clients', 'calendar', 'billing', 'quotes', 'done', 'prices', 'director'].includes(tab) ? tab : 'list');
   loadLinkState();
   Link.onChange = () => { if (settingsOpen()) renderLink(); };
   bindPeers();

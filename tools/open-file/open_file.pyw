@@ -3,8 +3,12 @@
 Windows に anken-open: を登録すると（install.ps1）、ブラウザでリンクを押した時に pythonw がこれを起こす。
 黒い窓を出さないため pythonw で動かし、開くのは os.startfile（ダブルクリックと同じ）。
 どのサイトからでもリンクは作れるので、開くのはローカルのドライブにある、決めた種類のファイルとフォルダだけ。
+
+「配信」タブの「起動する」だけは別で、anken-open:archive-server を受けると、この PC の配信サーバーを起こす。
+起こす物は archive-server.txt（この PC だけ・git に入れない）に書いた 1 つに決まっていて、リンクからは変えられない。
 """
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -20,6 +24,9 @@ LOG = Path(__file__).with_name('open_file.log')
 # Claude の Adobe を後ろへ送る見張り（keep_behind.ps1）に「オーナーが開いた」と知らせる印（期限の秒）
 FRONT_FILE = Path(os.environ.get('TEMP', '')) / 'keep_behind.front'
 FRONT_SECONDS = 120
+# 「配信」タブの「起動する」で起こす .vbs のパスを 1 行で書いておく
+SERVER_WORD = 'archive-server'
+SERVER_FILE = Path(__file__).with_name('archive-server.txt')
 
 
 def log(msg: str) -> None:
@@ -50,10 +57,27 @@ def check(path: str) -> str:
     return ''
 
 
+def start_server() -> int:
+    """配信サーバーを裏で起こす（古い版が動いていて手が空いていれば、向こうが自分で入れ替える）"""
+    try:
+        vbs = Path(SERVER_FILE.read_text(encoding='utf-8-sig').strip().strip('"'))
+    except OSError:
+        log(f'配信サーバーの場所が決まっていない（{SERVER_FILE.name} が無い）')
+        return 3
+    if vbs.suffix.lower() != '.vbs' or not vbs.is_file():
+        log(f'配信サーバーの場所が違う: {vbs}')
+        return 3
+    subprocess.Popen(['wscript.exe', str(vbs)], creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    log('配信サーバーを起こした')
+    return 0
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         return 1
     path = path_from_url(sys.argv[1])
+    if path == SERVER_WORD:
+        return start_server()
     why = check(path)
     if why:
         log(f'断った: {path}（{why}）')

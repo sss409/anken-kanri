@@ -1,0 +1,90 @@
+// 配信の素材取りの計算（js/archive-core.js）を確かめる。node tools/test_archive.cjs
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+const file = path.join(__dirname, '../js/archive-core.js');
+const C = vm.runInThisContext(`(() => {${fs.readFileSync(file, 'utf8')}\nreturn ArchiveCore;})()`, { filename: file });
+
+let n = 0;
+const eq = (got, want, name) => { assert.deepStrictEqual(got, want, name); n++; };
+
+// 時刻
+eq(C.parseTime('1:23:45'), 5025);
+eq(C.parseTime('23:45'), 1425);
+eq(C.parseTime('45'), 45);
+eq(C.parseTime('１：２３：４５'), 5025, '全角');
+eq(C.parseTime('1h23m45s'), 5025);
+eq(C.parseTime('1時間23分45秒'), 5025);
+eq(C.parseTime(''), null);
+eq(C.parseTime('あとで'), null);
+eq(C.formatTime(5025), '1:23:45');
+eq(C.formatTime(65), '1:05');
+
+// 範囲
+eq(C.checkRange('10:00', '10:20', 3600), { start: 600, end: 620 });
+eq(C.checkRange('10:00', '2:00:00', 3600), { start: 600, end: 3600 }, '終わりは動画の長さまで');
+eq(C.checkRange('10:00', '2:00:00', 0), { start: 600, end: 7200 }, '長さが分からない時');
+eq(!!C.checkRange('10:20', '10:00', 3600).error, true, '終了が先');
+eq(!!C.checkRange('', '10:00', 3600).error, true, '空');
+eq(!!C.checkRange('2:00:00', '2:10:00', 3600).error, true, '開始が動画の外');
+eq(C.widen(5, 3595, 10, 3600), { start: 0, end: 3600 });
+
+// 線を押す：開始 → 終了 → 新しい開始
+eq(C.pickOnLine({ start: null, end: null }, 100), { start: 100, end: null });
+eq(C.pickOnLine({ start: 100, end: null }, 200), { start: 100, end: 200 });
+eq(C.pickOnLine({ start: 100, end: null }, 50), { start: 50, end: null });
+eq(C.pickOnLine({ start: 100, end: 200 }, 300), { start: 300, end: null });
+
+eq(C.downsample([1, 5, 2, 8], 2), [5, 8]);
+eq(C.downsample(undefined, 10), []);
+
+// 期間（終わりの日はその日の最後まで。今より後にはしない）
+const now = new Date(2026, 11, 20, 12).getTime();
+eq(C.periodRange('24', '', '', now), { from: now - 86400000, to: now });
+eq(C.periodRange('custom', '2026-12-01', '2026-12-03', now), { from: new Date(2026, 11, 1).getTime(), to: new Date(2026, 11, 4).getTime() });
+eq(C.periodRange('custom', '2026-12-19', '2026-12-20', now).to, now);
+eq(!!C.periodRange('custom', '2026-12-05', '2026-12-01', now).error, true);
+eq(!!C.periodRange('custom', '', '2026-12-01', now).error, true);
+eq(C.parseDay('2026-02-30', now), null);
+
+// 版
+eq(C.isOlderVersion('1.1.9', '1.2.0'), true);
+eq(C.isOlderVersion('1.10.0', '1.2.0'), false);
+eq(C.isOlderVersion('', '1.2.0'), true);
+
+// URL
+const tw = { platform: 'twitch', kind: 'video', id: '123', url: 'https://www.twitch.tv/videos/123' };
+const yt = { platform: 'youtube', kind: 'video', id: 'abcdefghijk', url: 'https://www.youtube.com/watch?v=abcdefghijk' };
+const clip = { platform: 'twitch', kind: 'clip', id: 'SampleClip-1', url: 'https://clips.twitch.tv/SampleClip-1' };
+eq(C.parseUrl('https://www.twitch.tv/videos/123?t=1h'), tw);
+eq(C.parseUrl('twitch.tv/videos/123'), tw);
+eq(C.parseUrl('https://clips.twitch.tv/SampleClip-1'), clip);
+eq(C.parseUrl('https://www.twitch.tv/sample/clip/SampleClip-1'), clip);
+eq(C.parseUrl('https://www.twitch.tv/Sample'), { platform: 'twitch', kind: 'channel', id: 'sample' });
+eq(C.parseUrl('https://www.youtube.com/watch?v=abcdefghijk&t=5'), yt);
+eq(C.parseUrl('https://youtu.be/abcdefghijk'), yt);
+eq(C.parseUrl('https://www.youtube.com/live/abcdefghijk'), yt);
+eq(C.parseUrl('https://www.youtube.com/@sample/streams'), { platform: 'youtube', kind: 'channel', id: '@sample' });
+eq(C.parseUrl('https://example.com/videos/123'), null);
+eq(C.parseUrl('https://nottwitch.tv/videos/123'), null, '似た名前の別のサイト');
+eq(C.parseUrl('見本のチャンネル'), null);
+
+// 保存先
+eq(C.saveFolder('D:\\Video', '見本'), 'D:\\Video\\見本');
+eq(C.saveFolder('"D:\\Video\\"', '@sample'), 'D:\\Video\\sample');
+eq(C.saveFolder('D:', ''), 'D:\\');
+eq(C.saveFolder('D:', '見本'), 'D:\\見本');
+eq(C.saveFolder('D:\\Video', '..\\外/へ'), 'D:\\Video\\.._外_へ', '名前で外のフォルダへ出ない');
+eq(C.saveFolder('D:\\Video', '..'), 'D:\\Video');
+eq(C.isFolderPath('D:\\Video'), true);
+eq(C.isFolderPath('\\\\server\\x'), false);
+eq(C.isFolderPath('Video'), false);
+
+// 日付
+eq(C.formatDay('20261201'), '2026/12/01');
+eq(C.formatDay(new Date(2026, 11, 1, 9).getTime() / 1000), '2026/12/01');
+eq(C.formatDay(''), '');
+
+console.log(`OK ${n} 件`);

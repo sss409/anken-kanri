@@ -1,0 +1,752 @@
+// 配信の素材（「配信」タブ・0.46.0）
+// 配信アーカイブから、範囲・クリップ・盛り上がりを探して PC に保存する。
+// 動画を取る仕事は、この PC で動いている Archive Downloader のサーバー（Premiere のパネルと同じ物）がする。
+// 計算だけの物は archive-core.js。https のページからでも http://localhost なら話せる
+// （初めての時に、ブラウザが「このデバイス上のアプリ」への許可を聞く）。
+
+const Archive = (() => {
+  const C = ArchiveCore;
+  const NEED_VERSION = '1.2.0';          // クリップ・範囲・盛り上がりの口がある版
+  const DEFAULT_DIR = 'E:\\Video\\downloads';
+  const LIST_STEP = 30;                  // 一度に並べる数（クリップは 1,000 件を超える事がある）
+  const PAGE = 10;                       // 配信の一覧を一度に取る数
+  const CLIP_PAD = 10;                   // クリップから範囲を入れる時に前後へ足す秒
+  const GRAPH_BARS = 120;
+  const MAX_HEIGHT = 1080;
+  const CHAPTER_COLORS = ['#3f6fa8', '#7a5aa6', '#3d8a6a', '#a8703f', '#a04a62', '#5f7f3a'];
+  const NO_CLIP_WORDS = ['切り抜き禁止', '切り抜きng', '切り抜き不可', '切り抜きはご遠慮', '切り抜きをご遠慮',
+    'クリップ禁止', 'クリップng', 'クリップ不可', '二次利用禁止', '二次利用不可', '転載禁止'];
+
+  // unknown / asking / starting / ok / old / off / ask / denied
+  const server = { state: 'unknown', version: '', error: '' };
+  let channel = null;      // 開いているチャンネル
+  let picker = null;       // チャンネルの候補
+  let searchNote = '';
+  let searchNo = 0;
+  let scene = null;        // 開いている動画
+  let jobs = [];           // 保存の順番待ち
+  let jobSeq = 0;
+  let running = false;
+  let hlTimer = null;
+
+  const base = () => `http://localhost:${Number(prefGet('archivePort', '')) || 8098}`;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const errText = (e) => (e instanceof TypeError || e.name === 'TimeoutError' ? 'PC の配信サーバーにつながりません' : e.message);
+
+  async function call(path, body, timeout) {
+    const res = await fetch(base() + path, {
+      method: body ? 'POST' : 'GET',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: timeout ? AbortSignal.timeout(timeout) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw Object.assign(new Error(data.error || `サーバーのエラー（${res.status}）`), { status: res.status });
+    return data;
+  }
+
+  // ---------- つなぐ ----------
+
+  // ブラウザの許可の様子。聞けないブラウザと、手元で開いた時は ''（そのままつなぐ）
+  async function permission() {
+    if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) return '';
+    for (const name of ['loopback-network', 'local-network-access']) {
+      try { return (await navigator.permissions.query({ name })).state; } catch { /* この名前を知らないブラウザ */ }
+    }
+    return '';
+  }
+
+  async function connect(ask = false) {
+    if (server.state === 'asking' || server.state === 'starting') return;
+    const perm = await permission();
+    if (perm === 'denied') { setServer('denied'); return; }
+    if (perm === 'prompt' && !ask) { setServer('ask'); return; }
+    setServer('asking');
+    try {
+      // 許可を聞いている間は返事が来ないので、その時は待つ時間を切らない
+      const st = await call('/status', null, perm === 'prompt' ? 0 : 5000);
+      server.version = st.version || '';
+      setServer(C.isOlderVersion(server.version, NEED_VERSION) ? 'old' : 'ok');
+      if (server.state === 'ok') adoptRunning();
+    } catch {
+      setServer((await permission()) === 'denied' ? 'denied' : 'off');
+    }
+  }
+
+  function setServer(s) {
+    server.state = s;
+    renderServer();
+  }
+
+  // 受け口（tools/open-file）に頼んでサーバーを起こす。古い版なら、手が空いている時だけ入れ替わる
+  async function startServer() {
+    const was = server.state;
+    server.error = '';
+    setServer('starting');
+    location.href = 'anken-open:archive-server';
+    for (let i = 0; i < 25; i++) {
+      await sleep(1000);
+      try {
+        const st = await call('/status', null, 2000);
+        if (!C.isOlderVersion(st.version, NEED_VERSION)) {
+          server.version = st.version;
+          setServer('ok');
+          adoptRunning();
+          return;
+        }
+      } catch { /* まだ起きていない */ }
+    }
+    server.error = was === 'old'
+      ? '新しくできませんでした。Premiere のパネルでダウンロードしている間は入れ替わりません。終わってからもう一度押してください。'
+      : '起動できませんでした。ブラウザで「anken-open を開く」を許可していないか、この PC に受け口が入っていません。';
+    setServer(was);
+  }
+
+  // 様子ごとの [見出し, 説明, ボタンの動き, ボタンの名前]
+  const SETUP = {
+    asking: ['PC の配信サーバーにつないでいます…', '「このデバイス上のアプリ」への許可を聞かれたら、許可してください。'],
+    starting: ['配信サーバーを起動しています…', '「anken-open を開きますか？」と出たら、「常に許可」にチェックして開いてください。'],
+    ask: ['PC の配信サーバーにつなぎます', 'ボタンを押すと、ブラウザが「このデバイス上のアプリ」への許可を聞きます。許可すると、次からは聞かれません。', 'connect', 'つなぐ'],
+    denied: ['ブラウザが、この PC のアプリへのアクセスを止めています', 'アドレス欄の左のアイコンを押し、「このデバイス上のアプリ」（ローカル ネットワーク）を許可に変えてから、もう一度つないでください。', 'connect', 'もう一度つなぐ'],
+    off: ['配信サーバーが動いていません', '動画を取る仕事は、この PC で動く Archive Downloader のサーバーがします。', 'start', '起動する'],
+    old: ['配信サーバーが古い版のままです', 'クリップ・範囲・盛り上がりを使うには、新しい版に入れ替えます。', 'start', '新しくする'],
+  };
+
+  function renderServer() {
+    const s = server.state;
+    if (s === 'ok') server.error = '';
+    $('ar-server').textContent = s === 'ok' ? `PC とつながっています（v${server.version}）` : '';
+    const setup = SETUP[s];
+    $('ar-setup').hidden = !setup;
+    $('ar-main').hidden = s !== 'ok';
+    if (!setup) return;
+    const [title, text, act, label] = setup;
+    $('ar-setup').innerHTML = `<h3>${title}</h3><p class="muted">${text}</p>
+      ${server.error ? `<p class="ar-warn">${esc(server.error)}</p>` : ''}
+      ${act ? `<div class="ar-btns"><button type="button" class="primary" data-ar="${act}">${label}</button>
+        ${act === 'start' ? '<button type="button" data-ar="connect">つなぎ直す</button>' : ''}</div>` : ''}`;
+  }
+
+  // ---------- 探す ----------
+
+  const sameChannel = (a, b) => a.platform === b.platform && a.handle.toLowerCase() === b.handle.toLowerCase();
+
+  function recents() {
+    try { return JSON.parse(prefGet('archiveRecents', '[]')) || []; } catch { return []; }
+  }
+
+  function remember(c) {
+    const list = [{ platform: c.platform, handle: c.handle, name: c.name }, ...recents().filter((r) => !sameChannel(r, c))];
+    prefSet('archiveRecents', JSON.stringify(list.slice(0, 8)));
+    renderChips();
+  }
+
+  // すぐ選べるチャンネル：前に見た物と、単価タブに YouTube のリンクを入れたクライアント
+  function quickChannels() {
+    const list = recents();
+    for (const name of Object.keys(state.settings?.clientLinks ?? {})) {
+      const c = { platform: 'youtube', handle: parseSocial('youtube', clientLinks(name).youtube) ?? '', name };
+      if (c.handle.startsWith('@') && !list.some((r) => sameChannel(r, c))) list.push(c);
+    }
+    return list;
+  }
+
+  function renderChips() {
+    $('ar-chips').innerHTML = quickChannels().map((c, i) => `<button type="button" class="filter-chip" data-ar="quick" data-i="${i}">
+      <span class="ar-name">${esc(c.name || c.handle)}</span> <small>${c.platform === 'twitch' ? 'Twitch' : 'YouTube'}</small></button>`).join('');
+  }
+
+  async function search(raw) {
+    const text = raw.trim();
+    if (!text) return;
+    const my = ++searchNo;
+    const hit = C.parseUrl(text);
+    if (hit?.kind === 'video') { openScene(hit); return; }
+    if (hit?.kind === 'clip') { addJob({ url: hit.url, title: `クリップ ${hit.id}`, detail: '', folder: folderFor('') }); return; }
+    if (hit) { openChannel({ platform: hit.platform, handle: hit.id }); return; }
+    if (/^https?:/i.test(text)) { showToast('YouTube か Twitch の URL を入れてください', null); return; }
+    const platform = $('ar-platform').value;
+    if (text.startsWith('@')) { openChannel({ platform, handle: platform === 'twitch' ? text.slice(1) : text }); return; }
+    picker = null;
+    channel = null;
+    note(`「${text}」を探しています…`);
+    try {
+      const { channels = [] } = await call('/channels', { keyword: text, platform });
+      if (searchNo !== my) return; // 待つ間に別の物を探した
+      const key = text.toLowerCase();
+      const sure = channels.length === 1 ? channels[0] : channels.find((c) => (c.handle || '').replace(/^@/, '').toLowerCase() === key);
+      if (sure) { openChannel({ ...sure, platform }); return; }
+      picker = channels.map((c) => ({ ...c, platform }));
+      note(channels.length ? 'チャンネルを選んでください' : `「${text}」のチャンネルは見つかりませんでした`);
+    } catch (e) {
+      if (searchNo === my) note(`探せませんでした：${errText(e)}`);
+    }
+  }
+
+  function note(text) {
+    searchNote = text;
+    renderList();
+  }
+
+  function openChannel(c) {
+    searchNo++;
+    picker = null;
+    searchNote = '';
+    channel = {
+      platform: c.platform, handle: c.handle, name: c.name || c.handle,
+      videos: [], end: false, loading: false, error: '', tab: 'videos', clips: null, period: '168', from: '', to: '',
+    };
+    $('ar-platform').value = c.platform;
+    remember(channel);
+    loadVideos();
+  }
+
+  async function loadVideos() {
+    const c = channel;
+    if (c.loading) return;
+    c.loading = true;
+    c.error = '';
+    renderList();
+    try {
+      const type = c.platform === 'youtube' ? 'streams' : 'archives';
+      const { videos = [] } = await call('/search', { platform: c.platform, channel: c.handle, type, limit: PAGE, start: c.videos.length + 1 });
+      c.videos.push(...videos.map((v) => ({ ...v, id: plainId(v.id) })));
+      c.end = videos.length < PAGE;
+      const ids = videos.filter((v) => v.id && !v.date).map((v) => v.id);
+      if (ids.length) loadDates(c, ids);
+    } catch (e) {
+      c.error = errText(e);
+    }
+    c.loading = false;
+    if (c === channel) renderList();
+  }
+
+  // Twitch の ID は頭に v が付いて返る事がある
+  const plainId = (id) => String(id ?? '').replace(/^v(?=\d+$)/, '');
+
+  async function loadDates(c, ids) {
+    try {
+      const { dates = {} } = await call('/dates', { ids, platform: c.platform });
+      const byId = new Map(Object.entries(dates).map(([id, d]) => [plainId(id), d]));
+      for (const v of c.videos) v.date = v.date || byId.get(v.id) || '';
+      if (c === channel && c.tab === 'videos') renderList();
+    } catch { /* 日付が無くても選べる */ }
+  }
+
+  async function loadChannelClips() {
+    const c = channel;
+    const range = C.periodRange(c.period, c.from, c.to, Date.now());
+    const clips = { list: [], shown: LIST_STEP, note: range.error || 'クリップを取っています…' };
+    c.clips = clips;
+    renderList();
+    if (range.error) return;
+    try {
+      const data = await call('/clips', { channel: c.handle.replace(/^@/, ''), from: range.from, to: range.to });
+      clips.list = data.clips || [];
+      clips.note = `${clips.list.length.toLocaleString()} 件（再生数順）${data.truncated ? '・多すぎるため一部だけです。期間を短くすると全部出ます' : ''}`;
+    } catch (e) {
+      clips.note = `クリップを取れませんでした：${errText(e)}`;
+    }
+    if (c === channel && c.clips === clips) renderList();
+  }
+
+  // ---------- 左：一覧 ----------
+
+  const img = (src, cls) => (/^https:\/\//.test(src || '')
+    ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="${cls}"></span>`);
+  const moreButton = (total, shown, act) => (total > shown
+    ? `<button type="button" class="ar-more" data-ar="${act}">さらに表示（残り ${(total - shown).toLocaleString()} 件）</button>` : '');
+  const dots = (...list) => list.filter(Boolean).map(esc).join('・');
+  const videoUrl = (c, v) => (c.platform === 'twitch' ? `https://www.twitch.tv/videos/${v.id}` : `https://www.youtube.com/watch?v=${v.id}`);
+
+  function renderList() {
+    const box = $('ar-list');
+    const c = channel;
+    if (!c) {
+      box.innerHTML = (searchNote ? `<p class="muted ar-note">${esc(searchNote)}</p>` : '')
+        + (picker ?? []).map((p, i) => `<button type="button" class="ar-row" data-ar="pick" data-i="${i}">${img(p.avatar, 'ar-avatar')}
+          <span class="ar-row-text ar-name"><b>${esc(p.name)}</b><span class="muted">${esc(p.handle)}</span></span></button>`).join('');
+      box.hidden = !searchNote;
+      return;
+    }
+    box.hidden = false;
+    const tab = (key, label) => `<button type="button" class="filter-chip ${c.tab === key ? 'active' : ''}" data-ar="tab" data-tab="${key}">${label}</button>`;
+    box.innerHTML = `<div class="ar-list-head"><h3 class="ar-name">${esc(c.name)}</h3>
+      ${c.platform === 'twitch' ? `<div class="ar-tabs">${tab('videos', '配信')}${tab('clips', 'クリップ')}</div>` : ''}</div>
+      ${c.tab === 'clips' ? channelClipsHtml(c) : videosHtml(c)}`;
+  }
+
+  function videosHtml(c) {
+    const more = (label) => `<button type="button" class="ar-more" data-ar="more-videos">${label}</button>`;
+    const rows = c.videos.map((v, i) => `<button type="button" class="ar-row ${scene?.url === videoUrl(c, v) ? 'active' : ''}" data-ar="video" data-i="${i}">
+      ${img(v.thumbnail, 'ar-thumb')}<span class="ar-row-text"><b class="ar-name">${esc(v.title)}</b>
+      <span class="muted">${dots(C.formatDay(v.date), v.duration ? C.formatTime(v.duration) : '')}</span></span></button>`).join('');
+    if (c.loading) return `${rows}<p class="muted ar-note">配信を取っています…</p>`;
+    if (c.error) return `${rows}<p class="ar-warn ar-note">配信を取れませんでした：${esc(c.error)}</p>${more('もう一度')}`;
+    if (!c.videos.length) return '<p class="muted ar-note">配信のアーカイブはありません</p>';
+    return rows + (c.end ? '' : more('さらに表示'));
+  }
+
+  function channelClipsHtml(c) {
+    const opt = (v, t) => `<option value="${v}" ${c.period === v ? 'selected' : ''}>${t}</option>`;
+    const custom = c.period === 'custom' ? `<input type="date" id="ar-from" value="${esc(c.from)}" aria-label="始まりの日"><span>〜</span>
+      <input type="date" id="ar-to" value="${esc(c.to)}" aria-label="終わりの日">` : '';
+    return `<div class="ar-period"><select id="ar-period" aria-label="クリップが作られた時期">
+      ${opt('24', '24 時間以内')}${opt('168', '7 日以内')}${opt('720', '30 日以内')}${opt('custom', '日付を指定')}</select>${custom}</div>
+      <p class="muted ar-note">${esc(c.clips.note)}</p>
+      ${c.clips.list.slice(0, c.clips.shown).map((k) => clipRow(k, true)).join('')}${moreButton(c.clips.list.length, c.clips.shown, 'more-clips')}`;
+  }
+
+  // ofChannel: チャンネルのクリップ（左）か、開いている配信のクリップ（右）か
+  function clipRow(k, ofChannel) {
+    const at = k.offset !== null && (!ofChannel || k.videoId);
+    const meta = ofChannel
+      ? dots(C.formatDay(Math.floor(Date.parse(k.createdAt) / 1000)), `${Math.round(k.duration)} 秒`, `${k.views.toLocaleString()} 回`, k.game)
+      : dots(at ? C.formatTime(k.offset) : '', `${Math.round(k.duration)} 秒`, `${k.views.toLocaleString()} 回`);
+    const go = ofChannel ? ['clip-open', '配信で開く'] : ['clip-range', '範囲に入れる'];
+    return `<div class="ar-row" data-slug="${esc(k.slug)}">${img(k.thumbnail, 'ar-thumb')}<span class="ar-row-text">
+      <a class="ar-name" href="https://clips.twitch.tv/${encodeURIComponent(k.slug)}" target="_blank" rel="noopener" title="Twitch で見る"><b>${esc(k.title)}</b></a>
+      <span class="muted">${meta}</span><span class="ar-btns">${at ? `<button type="button" class="small" data-ar="${go[0]}">${go[1]}</button>` : ''}
+      <button type="button" class="small" data-ar="clip-save">クリップを保存</button></span></span></div>`;
+  }
+
+  // ---------- 右：動画の中 ----------
+
+  function openScene(v, range) {
+    stopHighlights();
+    const twitch = v.platform === 'twitch';
+    const s = {
+      platform: v.platform, id: v.id, url: v.url, title: v.title || '', duration: v.duration || 0, date: v.date || '',
+      thumbnail: v.thumbnail || '', channel: v.channel || '', description: '', infoError: '',
+      chapters: [], clips: null, note: '', highlights: null, hlError: '',
+      tab: twitch ? 'views' : 'peaks', shown: LIST_STEP, start: null, end: null,
+    };
+    scene = s;
+    $('ar-detail').hidden = false;
+    // 打っている欄が消えないよう、骨組みは開いた時だけ作り、あとは部分ごとに描き直す
+    $('ar-detail').innerHTML = `<div id="ar-head"></div>
+      <div id="ar-line-area" hidden>
+        <div class="ar-line" id="ar-line" title="押した所が開始、もう一度押した所が終了になります">
+          <div id="ar-line-graph"></div><div id="ar-line-clips"></div><div id="ar-line-chapters"></div><div id="ar-line-range" hidden></div></div>
+        <div class="ar-line-labels muted"><span>0:00</span><span id="ar-line-mid"></span><span id="ar-line-end"></span></div>
+        <div class="ar-chapters" id="ar-chapters"></div>
+      </div>
+      <div class="ar-range">
+        <input id="ar-start" placeholder="開始 1:23:45" aria-label="開始" autocomplete="off"><span>〜</span>
+        <input id="ar-end" placeholder="終了 1:25:00" aria-label="終了" autocomplete="off">
+        <span class="muted" id="ar-length"></span>
+        <button type="button" data-ar="widen">前後を ${CLIP_PAD} 秒ひろげる</button>
+        <button type="button" class="primary" data-ar="save-range">この範囲を保存</button>
+      </div>
+      <p class="ar-warn" id="ar-range-error" hidden></p>
+      ${twitch ? '<p class="muted ar-note">保存した動画には、前後に 10 秒ほど余裕が付きます（画質を落とさず、Twitch の部品の境目で切るため）</p>' : ''}
+      <div class="ar-tabs" id="ar-scene-tabs"></div>
+      <div id="ar-scene-list"></div>`;
+    renderHead();
+    renderLine();
+    renderSceneList();
+    if (range) setPick(range);
+    if (channel?.tab === 'videos') renderList();
+    $('ar-detail').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    loadInfo(s);
+    if (twitch) loadSceneClips(s);
+  }
+
+  async function loadInfo(s) {
+    try {
+      const info = await call('/info', { url: s.url });
+      Object.assign(s, {
+        title: info.title || s.title, duration: info.duration || s.duration, date: s.date || info.uploadDate || '',
+        thumbnail: s.thumbnail || info.thumbnail || '', channel: s.channel || info.channel || '',
+        chapters: info.chapters || [], description: info.description || '',
+      });
+    } catch (e) {
+      s.infoError = `動画の情報を取れませんでした：${errText(e)}`;
+    }
+    if (s !== scene) return;
+    renderHead();
+    renderLine();
+  }
+
+  async function loadSceneClips(s) {
+    s.note = 'クリップを取っています…';
+    renderSceneList();
+    try {
+      const data = await call('/clips', { videoId: s.id });
+      s.clips = data.clips || [];
+      s.note = data.truncated ? 'クリップが多すぎるため、一部だけ出しています' : s.clips.length ? '' : 'この配信のクリップはありません';
+    } catch (e) {
+      s.note = `クリップを取れませんでした：${errText(e)}`;
+    }
+    if (s !== scene) return;
+    renderLine();
+    renderSceneList();
+  }
+
+  function renderHead() {
+    const s = scene;
+    const text = s.description.toLowerCase();
+    $('ar-head').innerHTML = `<div class="ar-head">${img(s.thumbnail, 'ar-thumb big')}<div class="ar-head-text">
+      <h3 class="ar-name">${esc(s.title || (s.infoError ? s.url : '読み込んでいます…'))}</h3>
+      <p class="muted">${dots(C.formatDay(s.date), s.duration ? C.formatTime(s.duration) : '')}</p>
+      <div class="ar-btns"><button type="button" data-ar="save-all">全部を保存</button>
+        <a href="${esc(s.url)}" target="_blank" rel="noopener">${s.platform === 'twitch' ? 'Twitch' : 'YouTube'} で見る</a></div></div></div>
+      ${NO_CLIP_WORDS.some((w) => text.includes(w)) ? '<p class="ar-warn">概要欄に、切り抜き・転載を断る文があります</p>' : ''}
+      ${s.infoError ? `<p class="ar-warn">${esc(s.infoError)}</p>` : ''}
+      ${s.description ? `<details class="ar-desc"><summary>概要欄</summary><pre class="ar-name">${esc(s.description)}</pre></details>` : ''}`;
+  }
+
+  function setPick({ start, end }) {
+    scene.start = start;
+    scene.end = end;
+    $('ar-start').value = start === null ? '' : C.formatTime(start);
+    $('ar-end').value = end === null ? '' : C.formatTime(end);
+    renderPick();
+  }
+
+  function renderPick() {
+    const { start, end, duration: d } = scene;
+    const both = start !== null && end !== null && end > start;
+    const left = d > 0 && start !== null ? Math.min(100, start / d * 100) : null;
+    const bar = $('ar-line-range');
+    bar.hidden = left === null;
+    bar.style.left = `${left ?? 0}%`;
+    bar.style.width = both && d > 0 ? `${Math.min(100 - left, (end - start) / d * 100)}%` : '0';
+    $('ar-length').textContent = both ? `長さ ${C.formatTime(end - start)}` : '';
+    $('ar-range-error').hidden = true;
+  }
+
+  function renderLine() {
+    const s = scene, d = s.duration;
+    $('ar-line-area').hidden = !(d > 0);
+    if (!(d > 0)) return;
+    const colors = new Map();
+    const color = (t) => {
+      if (!colors.has(t)) colors.set(t, CHAPTER_COLORS[colors.size % CHAPTER_COLORS.length]);
+      return colors.get(t);
+    };
+    const chapters = s.chapters.map((c) => ({ title: c.title, ...chapterRange(c) }));
+    $('ar-line-chapters').innerHTML = chapters.map((c) => `<i style="left:${c.start / d * 100}%;width:${Math.max(0, c.end - c.start) / d * 100}%;background:${color(c.title)}"></i>`).join('');
+    $('ar-chapters').innerHTML = chapters.map((c, i) => `<button type="button" class="small" data-ar="chapter" data-i="${i}" title="押すと範囲に入ります">
+      <i style="background:${color(c.title)}"></i><span>${esc(c.title)}</span><span class="muted">${C.formatTime(c.start)}〜${C.formatTime(c.end)}</span></button>`).join('');
+    const bars = C.downsample(s.highlights?.graph, GRAPH_BARS);
+    $('ar-line-graph').innerHTML = bars.map((v, i) => `<i style="left:${i / bars.length * 100}%;width:${100 / bars.length}%;height:${Math.max(2, v)}%"></i>`).join('');
+    $('ar-line-clips').innerHTML = (s.clips ?? []).filter((c) => c.offset !== null).map((c) => `<i style="left:${c.offset / d * 100}%"></i>`).join('');
+    $('ar-line-mid').textContent = C.formatTime(d / 2);
+    $('ar-line-end').textContent = C.formatTime(d);
+    renderPick();
+  }
+
+  const chapterRange = (c) => ({ start: c.start || 0, end: Math.min(scene.duration, c.end || scene.duration) });
+
+  function renderSceneList() {
+    const s = scene;
+    const tab = (key, label) => `<button type="button" class="filter-chip ${s.tab === key ? 'active' : ''}" data-ar="scene-tab" data-tab="${key}">${label}</button>`;
+    $('ar-scene-tabs').innerHTML = `${s.platform === 'twitch' ? tab('views', 'クリップ（再生数順）') + tab('time', 'クリップ（時間順）') : ''}${tab('peaks', '盛り上がり')}`;
+    $('ar-scene-list').innerHTML = s.tab === 'peaks' ? peaksHtml(s) : sceneClipsHtml(s);
+  }
+
+  function sceneClipsHtml(s) {
+    const at = (c) => c.offset ?? Number.MAX_SAFE_INTEGER; // 位置の分からない物は最後
+    const list = [...(s.clips ?? [])].sort(s.tab === 'views' ? (a, b) => b.views - a.views : (a, b) => at(a) - at(b));
+    return `${s.note ? `<p class="muted ar-note">${esc(s.note)}</p>` : ''}
+      ${list.slice(0, s.shown).map((c) => clipRow(c, false)).join('')}${moreButton(list.length, s.shown, 'more-scene')}`;
+  }
+
+  function peaksHtml(s) {
+    if (!s.highlights) {
+      return `<p class="muted ar-note">コメントが増えた所を探します。長い配信は数分かかります。</p>
+        ${hlTimer ? '<div class="ar-bar"><i id="ar-hl-fill"></i></div><p class="muted ar-note" id="ar-hl-text">始めています…</p>' : '<button type="button" data-ar="highlights">盛り上がりを探す</button>'}
+        ${s.hlError ? `<p class="ar-warn ar-note">${esc(s.hlError)}</p>` : ''}`;
+    }
+    return s.highlights.peaks.map((p, i) => `<div class="ar-row"><span class="ar-row-text"><b>${C.formatTime(p.start)}〜${C.formatTime(p.end)}</b>
+      <span class="muted">コメント 約 ${p.comments.toLocaleString()} 件${p.reactions ? `・笑い・驚き ${p.reactions.toLocaleString()} 件` : ''}</span></span>
+      <button type="button" class="small" data-ar="peak" data-i="${i}">範囲に入れる</button></div>`).join('') || '<p class="muted ar-note">盛り上がりは見つかりませんでした</p>';
+  }
+
+  // ---------- 盛り上がり ----------
+
+  async function startHighlights() {
+    const s = scene;
+    if (hlTimer) return;
+    s.hlError = '';
+    if (!(s.duration > 0)) { s.hlError = '動画の長さを調べています。少し待ってから押してください'; renderSceneList(); return; }
+    try {
+      const { job } = await call('/highlights', { url: s.url, platform: s.platform, duration: s.duration });
+      if (s !== scene || hlTimer) return;
+      hlTimer = setInterval(() => pollHighlights(s, job), 1500);
+    } catch (e) {
+      s.hlError = `盛り上がりを探せませんでした：${errText(e)}`;
+    }
+    if (s === scene) renderSceneList();
+  }
+
+  async function pollHighlights(s, job) {
+    let st;
+    try { st = await call('/highlights', null, 5000); } catch { return; }
+    if (s !== scene || !hlTimer) return;
+    if (st.job === job && st.status !== 'completed' && st.status !== 'error') {
+      if ($('ar-hl-fill')) {
+        $('ar-hl-fill').style.width = `${st.percent || 0}%`;
+        $('ar-hl-text').textContent = `${Math.round(st.percent || 0)}%　${st.message || ''}`;
+      }
+      return;
+    }
+    stopHighlights();
+    if (st.job !== job) s.hlError = '別の動画の盛り上がり探しが始まったため、止まりました';
+    else if (st.status === 'error') s.hlError = `盛り上がりを探せませんでした：${st.message}`;
+    else { s.highlights = st.result; renderLine(); }
+    renderSceneList();
+  }
+
+  function stopHighlights() {
+    clearInterval(hlTimer);
+    hlTimer = null;
+  }
+
+  // ---------- 保存 ----------
+
+  const splitOn = () => prefGet('archiveSplit', '1') === '1';
+  const saveDir = () => prefGet('archiveDir', '') || DEFAULT_DIR;
+  const folderFor = (name) => C.saveFolder(saveDir(), splitOn() ? name : '');
+  const parentOf = (path) => path.replace(/[\\/][^\\/]*$/, '');
+
+  // 保存先の候補：いつもの場所と、進行中の案件の .prproj があるフォルダ
+  function renderSaveDir() {
+    const dirs = new Map([[DEFAULT_DIR, 'いつもの場所']]);
+    for (const p of state.projects) {
+      const dir = p.status === 'active' ? parentOf(projectFileOf(p).replace(/^"(.*)"$/, '$1')) : '';
+      if (C.isFolderPath(dir) && !dirs.has(dir)) dirs.set(dir, p.title || p.client || '');
+    }
+    $('ar-dirs').innerHTML = [...dirs].map(([d, t]) => `<option value="${esc(d)}">${esc(t)}</option>`).join('');
+    if (document.activeElement !== $('ar-dir')) $('ar-dir').value = saveDir();
+    $('ar-split').checked = splitOn();
+  }
+
+  function addJob(job) {
+    const same = jobs.some((j) => (j.state === 'wait' || j.state === 'run') && j.url === job.url
+      && j.range?.start === job.range?.start && j.range?.end === job.range?.end);
+    if (same) { showToast('同じ物を保存している所です', null); return; }
+    jobs.push({ key: String(++jobSeq), state: 'wait', percent: 0, text: '', ...job });
+    renderJobs();
+    showToast(`保存に入れました：${job.title}`, null);
+    runJobs();
+  }
+
+  // サーバーは一度に 1 本なので、順番に送る
+  async function runJobs() {
+    if (running) return;
+    running = true;
+    for (let job; (job = jobs.find((j) => j.state === 'wait'));) {
+      try { await runJob(job); } catch (e) { finish(job, 'error', errText(e)); }
+    }
+    running = false;
+  }
+
+  function finish(job, st, text) {
+    Object.assign(job, { state: st, text });
+    renderJobs();
+  }
+
+  async function runJob(job) {
+    while (!job.adopted) {
+      try {
+        await call('/download', { url: job.url, height: MAX_HEIGHT, outputDir: job.folder, start: job.range?.start, end: job.range?.end });
+        break;
+      } catch (e) {
+        // Premiere のパネルなど、ほかで保存している間は空くまで待つ
+        if (e.status !== 409) throw e;
+        job.text = 'ほかのダウンロードが終わるのを待っています';
+        renderJobs();
+        await sleep(3000);
+        if (job.state !== 'wait') return;
+      }
+    }
+    job.state = 'run';
+    job.text = '';
+    renderJobs();
+    for (let lost = 0; ;) {
+      await sleep(1000);
+      let p;
+      try { p = await call('/progress', null, 8000); lost = 0; } catch (e) { if (++lost < 10) continue; throw e; }
+      if (p.status === 'downloading') {
+        job.percent = p.percent || 0;
+        job.text = [p.phase, `${Math.round(job.percent)}%`, p.speed, p.eta && p.eta !== 'Unknown' ? `残り ${p.eta}` : ''].filter(Boolean).join('　');
+        showProgress(job);
+        continue;
+      }
+      if (p.status === 'cancelled') { finish(job, 'cancel', ''); return; }
+      if (p.status !== 'completed') { finish(job, 'error', p.error || '保存できませんでした'); return; }
+      job.file = p.filename || '';
+      finish(job, 'done', '');
+      // 履歴に残すのは全部を保存した時だけ（パネルと同じ。範囲とクリップは、頭が配信の 0 秒ではないので時刻がずれる）
+      if (job.whole) {
+        call('/register', { id: job.id, platform: job.platform, url: job.url, title: job.title, filePath: job.file }).catch(() => {});
+      }
+      return;
+    }
+  }
+
+  // 開いた時に、もう動いている保存（パネルで始めた物・読み込み直す前の物）を出す
+  async function adoptRunning() {
+    if (running) return;
+    try {
+      const p = await call('/progress', null, 5000);
+      if (p.status !== 'downloading' || running) return;
+      jobs.push({ key: String(++jobSeq), state: 'wait', percent: 0, text: '', title: '先に始まっていた保存', detail: '', adopted: true });
+      runJobs();
+    } catch { /* 次の保存の時に分かる */ }
+  }
+
+  const JOB_LABEL = { wait: '順番待ち', run: '保存中', done: '保存しました', error: '失敗', cancel: 'やめました' };
+  const jobLine = (j) => [j.detail, JOB_LABEL[j.state], j.text].filter(Boolean).join('　');
+
+  // 進み具合だけ直す（毎秒作り直すと「やめる」が押せない事がある）
+  function showProgress(job) {
+    const el = $('ar-jobs').querySelector(`[data-job="${job.key}"]`);
+    if (!el) return;
+    el.querySelector('.ar-job-text').textContent = jobLine(job);
+    el.querySelector('.ar-bar i').style.width = `${job.percent}%`;
+  }
+
+  function renderJobs() {
+    const btn = (act, label) => `<button type="button" class="small" data-ar="${act}">${label}</button>`;
+    $('ar-jobs').innerHTML = [...jobs].reverse().map((j) => `<div class="ar-job ${j.state}" data-job="${j.key}">
+      <div class="ar-job-main"><b class="ar-name">${esc(j.title)}</b><span class="muted ar-job-text">${esc(jobLine(j))}</span>
+      ${j.state === 'run' ? `<div class="ar-bar"><i style="width:${j.percent}%"></i></div>` : ''}</div>
+      <span class="ar-btns">${j.state === 'done' && j.file ? btn('job-open', '再生') + btn('job-folder', 'フォルダ') + btn('job-copy', 'パス') : ''}
+      ${j.state === 'wait' || j.state === 'run' ? btn('job-cancel', 'やめる') : ''}
+      ${j.state === 'error' && j.url ? btn('job-retry', 'もう一度') : ''}</span></div>`).join('');
+  }
+
+  async function cancelJob(job) {
+    if (job.state === 'wait') { finish(job, 'cancel', ''); return; }
+    try { await call('/cancel', {}); } catch (e) { showToast(`やめられませんでした：${errText(e)}`, null); }
+  }
+
+  // 範囲の欄を確かめる。だめなら理由を出して null
+  function readRange() {
+    const r = C.checkRange($('ar-start').value, $('ar-end').value, scene.duration);
+    $('ar-range-error').textContent = r.error || '';
+    $('ar-range-error').hidden = !r.error;
+    return r.error ? null : r;
+  }
+
+  function saveRange() {
+    const r = readRange();
+    if (!r) return;
+    addJob({
+      url: scene.url, title: scene.title || scene.url, range: r, folder: folderFor(scene.channel),
+      detail: `${C.formatTime(r.start)}〜${C.formatTime(r.end)}（長さ ${C.formatTime(r.end - r.start)}）`,
+    });
+  }
+
+  // ---------- 押した時 ----------
+
+  const around = (k, d) => C.widen(k.offset, k.offset + k.duration, CLIP_PAD, d);
+
+  // i: 並びの番号、clip: その行のクリップ、job: その行の保存、b: 押したボタン
+  const ACTS = {
+    connect: () => connect(true),
+    start: startServer,
+    quick: ({ i }) => openChannel(quickChannels()[i]),
+    pick: ({ i }) => openChannel(picker[i]),
+    tab: ({ b }) => {
+      channel.tab = b.dataset.tab;
+      if (channel.tab === 'clips' && !channel.clips) loadChannelClips(); else renderList();
+    },
+    video: ({ i }) => openScene({ ...channel.videos[i], platform: channel.platform, url: videoUrl(channel, channel.videos[i]), channel: channel.name }),
+    'more-videos': loadVideos,
+    'more-clips': () => { channel.clips.shown += LIST_STEP; renderList(); },
+    'more-scene': () => { scene.shown += LIST_STEP; renderSceneList(); },
+    'clip-open': ({ clip }) => openScene({
+      platform: 'twitch', id: plainId(clip.videoId), url: `https://www.twitch.tv/videos/${plainId(clip.videoId)}`, title: clip.videoTitle, channel: channel.name,
+    }, around(clip, 0)),
+    'clip-range': ({ clip }) => setPick(around(clip, scene.duration)),
+    'clip-save': ({ clip, b }) => addJob({
+      url: `https://clips.twitch.tv/${clip.slug}`, title: clip.title, detail: `クリップ ${Math.round(clip.duration)} 秒`,
+      folder: folderFor(b.closest('#ar-detail') ? scene.channel : channel.name),
+    }),
+    'scene-tab': ({ b }) => { scene.tab = b.dataset.tab; scene.shown = LIST_STEP; renderSceneList(); },
+    chapter: ({ i }) => setPick(chapterRange(scene.chapters[i])),
+    peak: ({ i }) => setPick(scene.highlights.peaks[i]),
+    highlights: startHighlights,
+    widen: () => { const r = readRange(); if (r) setPick(C.widen(r.start, r.end, CLIP_PAD, scene.duration)); },
+    'save-range': saveRange,
+    'save-all': () => addJob({
+      url: scene.url, title: scene.title || scene.url, detail: '全部', whole: true, id: scene.id, platform: scene.platform, folder: folderFor(scene.channel),
+    }),
+    'job-open': ({ job }) => openLocalFile(job.file),
+    'job-folder': ({ job }) => openLocalFile(parentOf(job.file)),
+    'job-copy': ({ job }) => copyPath(job.file),
+    'job-cancel': ({ job }) => cancelJob(job),
+    'job-retry': ({ job }) => {
+      jobs = jobs.filter((j) => j !== job);
+      const { key, state: st, percent, text, ...rest } = job;
+      addJob(rest);
+    },
+  };
+
+  function onClick(e) {
+    const b = e.target.closest('[data-ar]');
+    if (b) {
+      const slug = b.closest('[data-slug]')?.dataset.slug;
+      const key = b.closest('[data-job]')?.dataset.job;
+      const clips = b.closest('#ar-detail') ? scene?.clips : channel?.clips?.list;
+      ACTS[b.dataset.ar]({ b, i: Number(b.dataset.i), clip: slug && clips.find((k) => k.slug === slug), job: key && jobs.find((j) => j.key === key) });
+      return;
+    }
+    const line = e.target.closest('#ar-line');
+    if (!line) return;
+    const rect = line.getBoundingClientRect();
+    const rate = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    setPick(C.pickOnLine(scene, Math.round(rate * scene.duration)));
+  }
+
+  function onChange({ target: t }) {
+    if (t.id === 'ar-dir') {
+      if (t.value.trim() && !C.isFolderPath(t.value)) showToast('保存先は E:\\Video のように、ドライブから入れてください', null);
+      else prefSet('archiveDir', C.saveFolder(t.value, ''));
+      t.value = saveDir();
+    } else if (t.id === 'ar-split') {
+      prefSet('archiveSplit', t.checked ? '1' : '0');
+    } else if (t.id === 'ar-platform') {
+      prefSet('archivePlatform', t.value);
+    } else if (t.id === 'ar-period') {
+      channel.period = t.value;
+      if (t.value === 'custom' && !channel.from) { channel.from = addDays(todayStr(), -7); channel.to = todayStr(); }
+      loadChannelClips();
+    } else if (t.id === 'ar-from' || t.id === 'ar-to') {
+      channel[t.id === 'ar-from' ? 'from' : 'to'] = t.value;
+      loadChannelClips();
+    }
+  }
+
+  // 手で打っている間は欄を書き換えず、線と長さだけ直す
+  function onInput({ target: t }) {
+    if (t.id !== 'ar-start' && t.id !== 'ar-end') return;
+    scene.start = C.parseTime($('ar-start').value);
+    scene.end = C.parseTime($('ar-end').value);
+    renderPick();
+  }
+
+  function init() {
+    // 動画を取るのは PC の仕事なので、ほかの端末ではタブを出さない
+    $('tabs').querySelector('[data-tab="archive"]').hidden = !canOpenLocal();
+    $('ar-platform').value = prefGet('archivePlatform', 'twitch');
+    const view = $('view-archive');
+    view.addEventListener('click', onClick);
+    view.addEventListener('change', onChange);
+    view.addEventListener('input', onInput);
+    $('ar-search').addEventListener('submit', (e) => { e.preventDefault(); search($('ar-q').value); });
+  }
+
+  // タブを開いた時と、データが変わった時に呼ばれる（打っている欄は作り直さない）
+  function render() {
+    renderChips();
+    renderSaveDir();
+    if (server.state === 'unknown') connect();
+  }
+
+  return { init, render };
+})();
