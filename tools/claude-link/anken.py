@@ -33,8 +33,12 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import anken_bills as bl  # noqa: E402  請求の決まり（js/billing.js と同じ計算）
 
 LINK_DIR = Path(os.environ.get('ANKEN_LINK_DIR', r'G:\マイドライブ\案件管理（Claude連携）'))
 COMPANY = Path(os.environ.get('ANKEN_COMPANY', r'E:\個人フォルダ\.company'))
@@ -252,10 +256,7 @@ def view(m: dict, ib: dict) -> dict:
             if snap:
                 ps[pid] = {**snap, '_pending': True}
         elif op == 'invoice':
-            key = patch['key']
-            r = inv.setdefault(key, {'key': key, 'month': key[:7], 'client': key[8:], 'invoicedAt': None, 'paidAt': None})
-            r.update(patch.get('after', {}))
-            r['_pending'] = True
+            bl.apply_invoice(ps.values(), inv, st, patch, slips=app_version(m) >= SLIP_APP)
         elif op == 'settings':
             for c in patch.get('changes', []):
                 st = set_path(st, c['path'], c.get('after'), bool(c.get('remove')))
@@ -388,8 +389,7 @@ def need_app(m: dict, what: str) -> None:
                    '新しい版を公開して、アプリを開いて同期してから使ってください')
 
 
-def invoice_patch(v: dict, month: str, client: str, after: dict, note: str = '') -> dict | None:
-    key = f'{month}|{client}'
+def invoice_patch(v: dict, key: str, after: dict, note: str = '') -> dict | None:
     cur = v['invoices'].get(key) or {}
     after = {k: x for k, x in after.items() if cur.get(k) != x}
     if not after:
@@ -932,6 +932,8 @@ def cmd_add(a) -> None:
             'extras': [], 'startDate': a.start or today(), 'dueDate': a.due,
             'billingMonth': a.billing or a.due[:7], 'memo': a.memo or '', 'progress': a.progress or '', 'request': a.request or '',
             'status': 'active', 'completedAt': None, 'stage': None}
+    if not a.billing:   # クライアントごとの決め方どおりの月（アプリの入力画面と同じ）
+        proj['billingMonth'] = bl.auto_month(proj, view(m, ib)['settings'])
     if a.editor is not None:
         proj['editor'] = a.editor
     fee = parse_fee(a.fee)
@@ -1115,16 +1117,34 @@ def billing_rows(v: dict, ym: str) -> list[dict]:
     return sorted(rows.values(), key=lambda r: -r['total'])
 
 
-def issued_by_projects(v: dict, ym: str, client: str) -> bool:
-    ps = [p for p in v['projects'].values() if p.get('billingMonth') == ym and p.get('client') == client]
-    return bool(ps) and all(p.get('invoicedAt') for p in ps)
+def bills(v: dict, ym: str, client: str) -> list[dict]:
+    """その月・そのクライアントの請求書を 1 枚ずつ（最後がまだ請求していない分）"""
+    out = bl.bills_of(v['projects'].values(), v['invoices'].values(), ym, client)
+    for b in out:
+        b['total'] = sum(amount(p) for p in b['projects'])
+        b['pending'] = sum(p.get('status') != 'done' for p in b['projects'])
+    return out
+
+
+def slip_name(b: dict) -> str:
+    if b['type'] == 'project':
+        return f'案件別「{b["projects"][0].get("title") or "案件名なし"}」'
+    if b['type'] == 'open':
+        return f'{b["no"]}枚目（まだ請求していない分）' if b['no'] > 1 else '1枚目'
+    return f'{b["no"]}枚目'
+
+
+def slip_state(b: dict) -> str:
+    inv = f'請求書 発行済 {b["invoicedAt"]}' if b['invoicedAt'] else '請求書 未発行'
+    paid = f'入金済 {b["paidAt"]}' if b['paidAt'] else '振込 未確認'
+    return f'{inv} ・ {paid}{" ※アプリ取り込み待ち" if b["pendingSync"] else ""}'
 
 
 def bill_state(v: dict, ym: str, client: str) -> str:
-    r = v['invoices'].get(f'{ym}|{client}') or {}
-    inv = f'請求書 発行済 {r["invoicedAt"]}' if r.get('invoicedAt') else '請求書 発行済（案件別）' if issued_by_projects(v, ym, client) else '請求書 未発行'
-    paid = f'入金済 {r["paidAt"]}' if r.get('paidAt') else '振込 未確認'
-    return f'{inv} ・ {paid}{" ※アプリ取り込み待ち" if r.get("_pending") else ""}'
+    bs = bills(v, ym, client)
+    if len(bs) == 1:
+        return slip_state(bs[0])
+    return ' ｜ '.join(f'{slip_name(b)} {len(b["projects"])}件 {yen(b["total"])} {slip_state(b)}' for b in bs)
 
 
 def open_bills(v: dict) -> list[dict]:
@@ -1132,11 +1152,54 @@ def open_bills(v: dict) -> list[dict]:
     out = []
     for ym in sorted({p.get('billingMonth') for p in v['projects'].values() if p.get('billingMonth') and p['billingMonth'] <= cur}):
         for r in billing_rows(v, ym):
-            rec = v['invoices'].get(f'{ym}|{r["client"]}') or {}
-            if not rec.get('paidAt'):
-                out.append({'month': ym, 'client': r['client'], 'total': r['total'], 'pending': r['pending'],
-                            'invoiced': bool(rec.get('invoicedAt')) or issued_by_projects(v, ym, r['client'])})
+            out += [{'month': ym, 'client': r['client'], 'total': b['total'], 'pending': b['pending'], 'invoiced': bool(b['invoicedAt'])}
+                    for b in bills(v, ym, r['client']) if not b['paidAt']]
     return out
+
+
+def add_slip_args(s) -> None:
+    s.add_argument('--no', type=int, help='何枚目の請求書か（同じ月に請求書が 2 枚以上ある時）')
+    s.add_argument('--projects', help='この請求書に入れる案件（id の頭をカンマ区切り）。省くと、請求できる動画が全部入る')
+
+
+def pick_slip(a, bs: list[dict], prefer) -> dict:
+    """--no があればその請求書、無ければ prefer に合う 1 枚。決められない時は並びを見せて止まる"""
+    if a.no:
+        hit = [b for b in bs if b['no'] == a.no]
+    elif a.projects:   # 選んだ案件が全部入っている 1 枚
+        qs = [q for q in re.split(r'[,、\s]+', a.projects) if q]
+        hit = [b for b in bs if all(any(p['id'].startswith(q) for p in b['projects']) for q in qs)]
+    else:
+        hit = bs if len(bs) == 1 else [b for b in bs if prefer(b)]
+    if len(hit) != 1:
+        raise Stop('どの請求書か決められません。--no で選んでください:\n' + '\n'.join(
+            f'- {slip_name(b)}（{len(b["projects"])}件 {yen(b["total"])}）{slip_state(b)}' for b in bs))
+    return hit[0]
+
+
+def slip_projects(a, m: dict, v: dict, bs: list[dict], b: dict) -> list[dict]:
+    """その請求書に入れる案件。まだ請求していない分なら、--projects で選んだ物か、今請求できる物"""
+    if not a.projects:
+        return bl.ready_to_bill(b['projects'], v['settings']) if b['type'] == 'open' else b['projects']
+    if app_version(m) < SLIP_APP:
+        raise Stop(f'請求書に入れる案件を選ぶのはアプリ v{".".join(map(str, SLIP_APP))} 以降が取り込みます')
+    pool = {p['id']: p for x in bs if x is b or x['type'] == 'open' for p in x['projects']}
+    out = []
+    for q in re.split(r'[,、\s]+', a.projects.strip()):
+        hit = [p for i, p in pool.items() if i.startswith(q)]
+        if len(hit) != 1:
+            raise Stop(f'「{q}」は、この請求書に入れられる案件ではありません')
+        out.append(hit[0])
+    return out
+
+
+def slip_ids(a, m: dict, b: dict, ps: list[dict]) -> dict:
+    """請求の記録に残す中身。古い版のアプリは知らない項目を断るので送らない"""
+    if app_version(m) < SLIP_APP:
+        if b['no'] > 1:
+            raise Stop(f'追加の請求書はアプリ v{".".join(map(str, SLIP_APP))} 以降が取り込みます。アプリを開いて同期してから使ってください')
+        return {}
+    return {'projectIds': [p['id'] for p in ps]} if b['type'] == 'open' or a.projects else {}
 
 
 def cmd_billing(a) -> None:
@@ -1147,9 +1210,10 @@ def cmd_billing(a) -> None:
     if a.tsv:   # 請求タブの「表をコピー」と同じ並び
         print('\t'.join(['クライアント', 'ショート本数', 'ショート金額', 'ロング本数', 'ロング金額', '請求額', '請求書発行日', '入金確認日']))
         for r in rows:
-            rec = v['invoices'].get(f'{ym}|{r["client"]}') or {}
-            print('\t'.join(str(x) for x in [r['client'], r['short'][0], int(r['short'][1]), r['long'][0], int(r['long'][1]), int(r['total']),
-                                              rec.get('invoicedAt') or '', rec.get('paidAt') or '']))
+            for b in bills(v, ym, r['client']):   # 請求書 1 枚で 1 行
+                part = {k: [p for p in b['projects'] if p.get('kind', 'short') == k] for k in ('short', 'long')}
+                nums = [x for k in ('short', 'long') for x in (sum(p.get('count', 0) for p in part[k]), int(sum(amount(p) for p in part[k])))]
+                print('\t'.join(str(x) for x in [r['client'], *nums, int(b['total']), b['invoicedAt'] or '', b['paidAt'] or '']))
         return
     print(f'{mirror_age_note(m)}\n# {month_label(ym)} の請求（請求月で数える）')
     if not rows:
@@ -1163,7 +1227,7 @@ def cmd_billing(a) -> None:
                   f'{"完了" if p.get("status") == "done" else "納期 " + str(p.get("dueDate"))} {yen(amount(p))}'
                   f'{" 請求書発行 " + p["invoicedAt"] if p.get("invoicedAt") else ""}')
     if rows:
-        paid = sum(r['total'] for r in rows if (v['invoices'].get(f'{ym}|{r["client"]}') or {}).get('paidAt'))
+        paid = sum(b['total'] for r in rows for b in bills(v, ym, r['client']) if b['paidAt'])
         print(f'- 合計 {yen(sum(r["total"] for r in rows))}（入金済 {yen(paid)}）')
     ob = open_bills(v)
     print(f'\n# 入金待ち・未請求（今月まで） {len(ob)}件 ・ {yen(sum(b["total"] for b in ob))}')
@@ -1192,15 +1256,24 @@ def cmd_bill(a) -> None:
         print(f'{month_label(ym)} {client} {yen(r["total"])}（{len(r["items"])}件）— {bill_state(v, ym, client)}')
         return
     need_app(m, '請求書・入金の状態')
+    bs = bills(v, ym, client)
+    b = pick_slip(a, bs, lambda x: not x['paidAt'] if a.paid else not x['invoicedAt'])
+    if b['type'] == 'project':
+        raise Stop('案件別の請求書です。発行は set <案件> --invoiced、入金はアプリの請求タブで付けてください')
+    ps = slip_projects(a, m, v, bs, b)
     after = {}
     for opt, key in (('invoiced', 'invoicedAt'), ('paid', 'paidAt')):
         val = parse_day(getattr(a, opt), f'--{opt}')
         if val is not DEL:
             after[key] = val
-    if r['pending'] and after.get('paidAt'):
-        print(f'⚠ この月の {client} には未完了の案件が {r["pending"]}件あります（入金済みにはします）')
-    patch = invoice_patch(v, ym, client, after, a.note or '')
-    save_and_say([patch], m, ib, f'{month_label(ym)} {client} {yen(r["total"])}（{len(r["items"])}件） {json.dumps(after, ensure_ascii=False)}')
+    undone = sum(p.get('status') != 'done' for p in ps)
+    if undone and after.get('paidAt'):
+        print(f'⚠ この請求書には未完了の案件が {undone}件あります（入金済みにはします）')
+    if any(after.values()):
+        after.update(slip_ids(a, m, b, ps))
+    patch = invoice_patch(v, b['key'], after, a.note or '')
+    dates = {k: x for k, x in after.items() if k != 'projectIds'}
+    save_and_say([patch], m, ib, f'{month_label(ym)} {client} {slip_name(b)} {yen(sum(amount(p) for p in ps))}（{len(ps)}件） {json.dumps(dates, ensure_ascii=False)}')
 
 
 def editor_label(name: str) -> str:
@@ -1360,6 +1433,12 @@ def cmd_price(a) -> None:
         if changes and (v['settings'].get('clientPrices') or {}).get(name, {}).get('longUnit') == 'minute':
             # 古い形の設定は、アプリと同じく今の形に直してから変える
             changes.insert(0, (['clientPrices', name], client_price(v, name)))
+        rule = bl.rule_of(v['settings'], name)
+        new_rule = {'by': a.billing_by or rule['by'], 'titleMonth': rule['titleMonth'] if a.title_month is None else a.title_month == 'on'}
+        if a.billing_by or a.title_month:
+            if app_version(m) < SLIP_APP:
+                raise Stop(f'請求の決め方はアプリ v{".".join(map(str, SLIP_APP))} 以降が取り込みます。写しは v{m.get("appVersion") or "?"} が書いたもの')
+            changes.append((['billingRules', name], new_rule))
         if a.add and not changes and name not in (v['settings'].get('clientPrices') or {}):
             changes.append((['clientPrices', name], {}))
         if a.clear:
@@ -1392,6 +1471,7 @@ def cmd_price(a) -> None:
             links = v['settings'].get('clientLinks', {}).get(n, {})
             color = v['settings'].get('clientColors', {}).get(n)
             print(f'- {n}: {" / ".join(parts) or "単価なし"}{" ・ 担当 " + cp["editor"] if cp.get("editor") else ""}'
+                  f' ・ 請求 {bl.rule_text(bl.rule_of(v["settings"], n))}'
                   f'{" ・ 委託 " + " / ".join(fees) if fees else ""}{" ・ 色 " + str(color) if color is not None else ""}'
                   f'{" ・ " + " ".join(x for x in links.values() if x) if any(links.values()) else ""}')
         items = v['settings'].get('extraItems') or []
@@ -1649,9 +1729,13 @@ def html_to_pdf(src: Path, dest: Path) -> None:
     exe = find_browser()
     if not exe:
         raise Stop('PDF を作るブラウザ（Edge・Chrome）が見つかりません。--html で作って、ブラウザで開いて PDF に保存してください')
-    with tempfile.TemporaryDirectory() as prof:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as prof:
         r = subprocess.run([exe, '--headless=new', '--disable-gpu', '--no-first-run', f'--user-data-dir={prof}', '--no-pdf-header-footer',
                             f'--print-to-pdf={dest}', src.resolve().as_uri()], capture_output=True, text=True, timeout=120)
+        # 新しい Edge は書き終わる前に戻ってくるので、ファイルができるまで待つ（30 秒まで）
+        until = time.monotonic() + 30
+        while time.monotonic() < until and not (dest.exists() and dest.stat().st_size):
+            time.sleep(0.3)
     if not dest.exists() or dest.stat().st_size == 0:
         raise Stop(f'PDF を作れませんでした（{exe}）: {r.stderr[-500:]}')
 
@@ -1676,13 +1760,19 @@ def cmd_invoice(a) -> None:
         client = a.client if a.client in clients else next((c for c in clients if a.client in c), None)
         if not client:
             raise Stop(f'{month_label(ym)} が請求月の「{a.client}」の案件がありません')
-        target = {'mode': 'month', 'month': ym, 'client': client, 'projectId': None}
-        ps = sorted([x for x in v['projects'].values() if x.get('billingMonth') == ym and x['client'] == client], key=lambda x: x.get('dueDate') or '')
-        rec = v['invoices'].get(f'{ym}|{client}') or {}
+        bs = [b for b in bills(v, ym, client) if b['type'] != 'project']
+        if not bs:
+            raise Stop('この月の案件は、全部が案件別の請求書です。invoice --project <案件> で出してください')
+        slip = pick_slip(a, bs, lambda b: b['type'] == 'open')
+        target = {'mode': 'month', 'key': slip['key'], 'month': ym, 'client': client, 'projectId': None}
+        ps = sorted(slip_projects(a, m, v, bs, slip), key=lambda x: x.get('dueDate') or '')
+        ids = slip_ids(a, m, slip, ps)
+        rec = v['invoices'].get(slip['key']) or {}
         snap = rec.get('snapshot') if rec.get('invoicedAt') else None
         cur_note = rec.get('note') or ''
         issue, due = month_end(ym), month_end(shift_month(ym, 1))
-        title = f'{month_label(ym)}分　{client}'
+        extra_no = f'（追加 {slip["no"]}枚目）' if slip['no'] > 1 else ''
+        title = f'{month_label(ym)}分{extra_no}　{client}'
     # 備考は請求書ごと（アプリ 0.22.0）。--remark で変えると、この請求書に残す（下書きでも）
     note_patch = None
     if a.remark is not None:
@@ -1692,7 +1782,7 @@ def cmd_invoice(a) -> None:
         if target['mode'] == 'project':
             note_patch = make_update(m, ib, ps[0]['id'], {'invoiceNote': cur_note}, a.note or '')
         else:
-            note_patch = invoice_patch(v, target['month'], target['client'], {'note': cur_note}, a.note or '')
+            note_patch = invoice_patch(v, target['key'], {'note': cur_note}, a.note or '')
     out_dir = Path(a.out) if a.out else Path.home() / 'Downloads'
     out_dir.mkdir(parents=True, exist_ok=True)
     if snap and not a.remake:   # 発行済み：控えをそのまま出す（アプリの「請求書を見る」）
@@ -1719,6 +1809,8 @@ def cmd_invoice(a) -> None:
                   '種別': join_names(KIND_LABEL.get(x.get('kind')) for x in ps), '担当編集者': join_names(x.get('editor') for x in ps)}
         rules = {**DEFAULT_NAME_RULES, **(st.get('fileNameRules') or {})}
         file_name = apply_name_rule(rules['project' if target['mode'] == 'project' else 'month'], values)
+        if target['mode'] == 'month' and slip['no'] > 1:
+            file_name += f'_追加{slip["no"]}'
         mark = not a.no_mark
     formats = [f for f in ('pdf', 'csv', 'html') if getattr(a, f)] or ['pdf']
     made = []
@@ -1749,8 +1841,7 @@ def cmd_invoice(a) -> None:
         p = ps[0]
         patch = make_update(m, ib, p['id'], {'invoicedAt': p.get('invoicedAt') or today(), 'invoiceSnapshot': snapshot}, a.note or '')
     else:
-        rec = v['invoices'].get(f'{target["month"]}|{target["client"]}') or {}
-        patch = invoice_patch(v, target['month'], target['client'], {'invoicedAt': rec.get('invoicedAt') or today(), 'snapshot': snapshot}, a.note or '')
+        patch = invoice_patch(v, target['key'], {'invoicedAt': rec.get('invoicedAt') or today(), 'snapshot': snapshot, **ids}, a.note or '')
     save_and_say([patch], m, ib, '請求書を「発行済」にして控えを残す')
 
 
@@ -1874,6 +1965,7 @@ def job_key(job: Path) -> str:
 
 WORK_APP = (0, 23, 0)
 NOTE_APP = (0, 22, 0)  # 請求書ごとの備考
+SLIP_APP = (0, 37, 0)  # 請求の決め方・請求書ごとの中身（追加の請求書）
 DEFAULT_WORK_KINDS = ['編集・演出', '確認・チェック', '連絡・返事', '事務・請求']
 
 
@@ -2304,9 +2396,10 @@ def render_summary(m: dict, ib: dict) -> str:
         for client, cps in sorted(rows.items()):
             s = sum(amount(p) for p in cps)
             total += s
-            r = inv.get(f'{month}|{client}', {})
             undone = sum(1 for p in cps if p.get('status') != 'done')
-            st = ('入金済み ' + r['paidAt']) if r.get('paidAt') else ('請求書送付 ' + r['invoicedAt']) if r.get('invoicedAt') else '請求前'
+            bs = bl.bills_of(ps, inv.values(), month, client)
+            says = [('入金済み ' + b['paidAt']) if b['paidAt'] else ('請求書送付 ' + b['invoicedAt']) if b['invoicedAt'] else '請求前' for b in bs]
+            st = says[0] if len(bs) == 1 else ' ／ '.join(f'{x} {yen(sum(amount(p) for p in b["projects"]))}（{len(b["projects"])}件）' for x, b in zip(says, bs))
             lines.append(f'- {client}: {yen(s)}（{len(cps)}件{f"・うち進行中 {undone}" if undone else ""}）— {st}')
         lines += [f'- 合計 {yen(total)}', '']
     prices = (m['data'].get('settings') or {}).get('clientPrices', {})
@@ -2621,6 +2714,7 @@ def main() -> int:
     s = sub.add_parser('billing', help='請求タブ（--tsv で「表をコピー」と同じ）'); s.add_argument('month', nargs='?'); s.add_argument('--tsv', action='store_true')
     s = sub.add_parser('bill', help='請求書の発行・振込の確認の済／未（請求タブのボタン）')
     s.add_argument('month'); s.add_argument('client'); s.add_argument('--invoiced'); s.add_argument('--paid'); s.add_argument('--note')
+    add_slip_args(s)
     s = sub.add_parser('director', help='ディレクタータブ（--tsv で「表をコピー」と同じ）'); s.add_argument('month', nargs='?'); s.add_argument('--tsv', action='store_true')
     s = sub.add_parser('calendar', help='カレンダータブ（その月の納期）'); s.add_argument('month', nargs='?'); s.add_argument('--done', action='store_true')
     s = sub.add_parser('clients', help='クライアント別タブ'); s.add_argument('--period', help='all・YYYY-MM・YYYY-MM..YYYY-MM'); s.add_argument('--client')
@@ -2629,6 +2723,8 @@ def main() -> int:
         s.add_argument(f'--{o.replace("_", "-")}', dest=o)
     s.add_argument('--color', help='色相 0〜359、「なし」で元の色'); s.add_argument('--move', help='up・down・top・bottom・何番目')
     s.add_argument('--youtube'); s.add_argument('--x'); s.add_argument('--add', action='store_true', help='クライアントを一覧に足すだけ')
+    s.add_argument('--billing-by', choices=list(bl.BILLING_BY), help='請求の「何月分」の決め方：due 納期・draft 初稿を出した・done 完了した・start 着手した 月')
+    s.add_argument('--title-month', choices=['on', 'off'], help='案件名に「○月」があればその月にする')
     s.add_argument('--clear', action='store_true', help='このクライアントの単価の設定を消す（案件は残る）'); s.add_argument('--note')
     s = sub.add_parser('extra-item', help='単価タブの追加料金の項目')
     s.add_argument('action', choices=['list', 'add', 'set', 'remove']); s.add_argument('name', nargs='?'); s.add_argument('price', nargs='?')
@@ -2642,6 +2738,7 @@ def main() -> int:
     s.add_argument('--honorific', action='append', help='クライアント=様|御中'); s.add_argument('--why', dest='note_text', help='受け箱に残す理由')
     s = sub.add_parser('invoice', help='請求書の PDF・CSV を作り「発行済」にする（発行済みなら控えを出す）')
     s.add_argument('month', nargs='?'); s.add_argument('client', nargs='?'); s.add_argument('--project')
+    add_slip_args(s)
     s.add_argument('--issue'); s.add_argument('--due'); s.add_argument('--out')
     s.add_argument('--pdf', action='store_true'); s.add_argument('--csv', action='store_true'); s.add_argument('--html', action='store_true')
     s.add_argument('--remake', action='store_true', help='控えがあっても今の内容で作り直す'); s.add_argument('--no-mark', action='store_true', help='発行済みにしない（下書き）')

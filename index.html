@@ -361,9 +361,10 @@
             <button type="button" data-due="fri">次の金曜</button>
             <button type="button" data-due="eom">月末</button>
           </div>
-          <label><span>請求月 <small>（納期の月が自動で入ります）</small></span>
+          <label><span>請求月 <small id="f-billing-hint"></small></span>
             <input id="f-billing" type="month" required>
           </label>
+          <button type="button" class="ghost tiny" id="f-billing-auto" hidden>請求月を自動に戻す</button>
         </section>
 
         <section class="card form-sec">
@@ -424,6 +425,10 @@
     </div>
     <div class="iv-body">
       <form class="card iv-form no-print" id="iv-form" autocomplete="off">
+        <fieldset class="iv-group iv-pick" id="iv-pick" hidden>
+          <legend>この請求書に入れる動画 <small>（外すと未請求のまま）</small></legend>
+          <div id="iv-pick-list"></div>
+        </fieldset>
         <div class="field">
           <label for="iv-to">宛名 <small>（個人あては「様」、会社・団体あては「御中」）</small></label>
           <div class="iv-to-row">
@@ -806,6 +811,7 @@
   <script src="js/db.js"></script>
   <script src="js/config.js"></script>
   <script src="js/sync.js"></script>
+  <script src="js/billing.js"></script>
   <script src="js/claude-link.js"></script>
   <script src="js/invoice.js"></script>
   <script src="js/quote.js"></script>

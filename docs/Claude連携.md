@@ -76,6 +76,7 @@ Python 3.10 以上、標準ライブラリだけ。`python "E:\個人フォル�
 | 請求タブ | 月の請求表・内訳・入金待ち／未請求・発行した請求書 | `billing [月]` |
 | 請求タブ | 「表をコピー」 | `billing [月] --tsv` |
 | 請求タブ | 「請求書 未発行／発行済」「振込 未確認／入金済」ボタン | `bill <月> <クライアント> [--invoiced 日付\|今日\|なし] [--paid 日付\|今日\|なし]`（引数なしで今の状態） |
+| 請求タブ | 追加の請求書（同じ月の 2 枚目から）・入れる動画を選ぶ | `bill` と `invoice` に `--no 枚目`・`--projects id頭,id頭`（`--no` が無ければ、まだ請求していない動画の分） |
 | 請求タブ | 「請求書を作成」→ PDF・CSV で保存（発行済み・控えが残る） | `invoice <月> <クライアント> [--pdf] [--csv] [--html] [--issue 発効日] [--due お支払期限] [--out フォルダ] [--remark 備考]`。備考は請求書ごと（0.22.0〜。クライアント別は請求のレコードの note、案件別は案件の invoiceNote。`--remark` で変えると下書きでも残る）。PDF は Edge（なければ Chrome）で作る。保存先の既定はダウンロード |
 | 請求タブ | 「請求書を見る」（控え）・「作り直す」 | `invoice ...`（発行済みなら控えをそのまま出す。受け箱には書かない）・`invoice ... --remake`。下書きだけは `--no-mark` |
 | 請求タブ › ファイル名の画面 | ファイル名の決まり・元に戻す・自分の名前・活動名 | `setting --rule-month '{請求月}月分請求書_{自分の名前}_{宛名}' --rule-project ... \| --rule-reset`・`setting --my-name --activity` |
@@ -83,6 +84,7 @@ Python 3.10 以上、標準ライブラリだけ。`python "E:\個人フォル�
 | 完了済みタブ | 見る | `list --done` |
 | 完了済みタブ | 「戻す」 | `undone <案件>` |
 | 単価タブ | クライアントの単価（ショート・ロング 1本・ロング 1分）・担当編集者・委託単価 | `price <クライアント> [--short] [--long] [--long-min] [--editor] [--fee-short] [--fee-long] [--fee-long-min]`（`なし` で空に。引数なしで一覧） |
+| 単価タブ | 請求の決め方（何月分にするか）・案件名の「○月」 | `price <クライアント> --billing-by due\|draft\|done\|start --title-month on\|off`（未請求の案件の請求月もそろう。アプリが 0.37.0 以降の時だけ） |
 | 単価タブ | 色・元の色 | `price <クライアント> --color 0〜359\|なし` |
 | 単価タブ | 並び（↑↓） | `price <クライアント> --move up\|down\|top\|bottom\|番号` |
 | 単価タブ | YouTube・X のリンク（アイコンを取る） | `price <クライアント> --youtube URL --x URL`（アイコンはアプリが取り込んだ時に取り直す） |
@@ -144,7 +146,7 @@ python anken.py restore 1120_テスト
 | `update` | `projectId`・`before`・`after` | 項目ごとに 3 方向（上の「仕組み」） |
 | `delete` | `projectId`・`seen`（Claude が見た `updatedAt`） | ゴミ箱へ（中身を残す）。Claude が見た後にアプリで変えていたら消さない（競合） |
 | `restore` | `projectId`・`project` | ゴミ箱の中身（無ければ `project`）を今の時刻で戻す |
-| `invoice` | `key`（`YYYY-MM\|クライアント`）・`before`・`after`（`invoicedAt`・`paidAt`・`snapshot`） | 項目ごとに 3 方向（請求の記録の `updatedAt` と比べる） |
+| `invoice` | `key`（`YYYY-MM\|クライアント`。同じ月の 2 枚目からは末尾に `\|2`）・`before`・`after`（`invoicedAt`・`paidAt`・`snapshot`・`projectIds`＝入れた案件） | 項目ごとに 3 方向（請求の記録の `updatedAt` と比べる） |
 | `settings` | `changes: [{path, before, after \| remove}]` | 場所（例 `["clientPrices","クライアントA","short"]`）ごとに 3 方向。別の場所の変更は両方残る。`clientIcons` は変えない |
 | `import` | `data`（`projects`・`invoices`・`settings`） | 読み込みと同じ置き換え。消える案件はゴミ箱へ |
 
@@ -156,4 +158,4 @@ python anken.py restore 1120_テスト
 
 ## テスト
 
-`python tools/claude-link/test_link.py` … 一時フォルダで、Claude 側（anken.py）とアプリ側（`fake-app.cjs` が本物の `js/claude-link.js` のパッチの当て方を使う）を交互に動かし、取り込み・競合（アプリが後／Claude が後）・別の項目・二重追加・.company とのそろえ方に加え、0.18.0 の操作（完了・戻す・単価や追加料金・請求と入金・ゴミ箱・単価タブ・委託先・請求書の設定・請求書の CSV／HTML／PDF・書き出しと読み込み・古いアプリの時は止める）と、0.19.0 の提出した動画（合わせ方・frameio や古い物を入れない・変わらなければ書かない・company でも入る）を確かめる（61 項目）。Google ドライブは使わない。
+`python tools/claude-link/test_link.py` … 一時フォルダで、Claude 側（anken.py）とアプリ側（`fake-app.cjs` が本物の `js/claude-link.js` のパッチの当て方を使う）を交互に動かし、取り込み・競合（アプリが後／Claude が後）・別の項目・二重追加・.company とのそろえ方に加え、0.18.0 の操作（完了・戻す・単価や追加料金・請求と入金・ゴミ箱・単価タブ・委託先・請求書の設定・請求書の CSV／HTML／PDF・書き出しと読み込み・古いアプリの時は止める）と、0.19.0 の提出した動画（合わせ方・frameio や古い物を入れない・変わらなければ書かない・company でも入る）を確かめると、0.37.0 の請求の決め方・追加の請求書を確かめる（86 項目）。Google ドライブは使わない。
