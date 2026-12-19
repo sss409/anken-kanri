@@ -1935,7 +1935,9 @@ APP_FIELDS_OF = {'due': ('dueDate',), 'progress': ('progress',), 'stage': ('stag
 def app_field_time(p: dict, field: str) -> str:
     """アプリ 0.25.0 からの項目ごとの変えた時刻（fieldAt）。無ければ ''（案件全体の updatedAt を使う）"""
     fa = p.get('fieldAt') or {}
-    return max((fa.get(k) or '' for k in APP_FIELDS_OF.get(field, ())), default='')
+    if fa and max(fa.values()) < (p.get('updatedAt') or ''):  # 印を知らない古い版のアプリが変えた記録（js/util.js の stampsOf と同じ）
+        return p['updatedAt']
+    return max((fa.get(k) or '' for k in (*APP_FIELDS_OF.get(field, ()), '*')), default='')
 
 
 def to_app_fields(field: str, value: str, p: dict) -> dict:

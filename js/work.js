@@ -48,7 +48,7 @@ function workBeforeBreak() {
 
 // quiet: 続けてもう 1 件書く時は、途中で描き直さない（上の帯が一瞬消えて画面がずれないように）
 async function putWork(r, quiet = false) {
-  r = { ...r, updatedAt: nowIso(), changedBy: 'アプリ' };
+  r = { ...stampFields(state.worklogs.get(r.id), r, nowIso()), changedBy: 'アプリ' };
   state.worklogs.set(r.id, r);
   await saveWorklog(r);
   if (quiet) return r;

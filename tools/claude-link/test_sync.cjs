@@ -63,7 +63,7 @@ function makeApp(data) {
   for (const f of ['util.js', 'sync.js', 'billing.js', 'claude-link.js']) vm.runInContext(fs.readFileSync(path.join(ROOT, 'js', f), 'utf8'), ctx, { filename: f });
   const Sync = vm.runInContext('Sync', ctx);
   Sync.hooks = { getLocal: async () => box.data, applyMerged: async (d) => { box.data = d; }, onStatus: (s, d) => { if (s === 'error') console.log('  アプリのエラー:', d); } };
-  return { box, Sync, sync: () => ctx.syncNow(), watch: () => ctx.watchRemote() };
+  return { ctx, box, Sync, sync: () => ctx.syncNow(), watch: () => ctx.watchRemote() };
 }
 
 // ---------- Claude 側（drive-sync.cjs をそのまま動かす） ----------
@@ -135,6 +135,95 @@ const reset = () => { put('data', bundle([proj('p1'), proj('p2')])); put('mirror
   fs.writeFileSync(path.join(tmp, 'company/.anken/drive-ids.json'), JSON.stringify({ data: 'gone', link: null }));
   r = await claudeSync();
   check('Claude: ファイルが作り直されていても探し直す', r.end === '✓', r);
+
+  // ---------- 項目ごとの統合（0.39.0） ----------
+  const A = makeApp(bundle([])).ctx;
+  const [t1, t2, t3] = ['2026-12-01', '2026-12-02', '2026-12-03'].map((d) => `${d}T00:00:00.000Z`);
+  const edit = (r, o, t, opt) => A.stampFields(r, { ...r, ...o }, t, opt);
+  const J = A.stableJson;
+  const one = (kind, r) => ({ ...bundle([]), [kind]: r });
+  const both = (kind, x, y) => {
+    const m = A.mergeData(one(kind, x), one(kind, y));
+    const n = A.mergeData(one(kind, y), one(kind, x));
+    const stable = A.sameData(m, n) && A.sameData(A.mergeData(m, one(kind, x)), m) && A.sameData(A.mergeData(one(kind, y), m), m);
+    return { r: kind === 'settings' ? m.settings : m[kind][0], stable };
+  };
+  const p0 = proj('p1');
+  let m = both('projects', [edit(p0, { memo: 'スマホ' }, t1)], [edit(p0, { progress: 'PC' }, t2)]);
+  check('項目: 同じ案件の別の項目はどちらも残る', m.r.memo === 'スマホ' && m.r.progress === 'PC' && m.stable, m);
+  check('項目: 両方入った物は元より新しい時刻になる', m.r.updatedAt > t2, m.r.updatedAt);
+  m = both('projects', [edit(edit(p0, { memo: '後' }, t2), { title: 'x' }, t2)], [edit(edit(p0, { memo: '先' }, t1), { count: 3 }, t3)]);
+  check('項目: 同じ項目は後から変えた方', m.r.memo === '後' && m.r.count === 3 && m.r.title === 'x' && m.stable, m);
+  m = both('projects', [edit(p0, { status: 'done', completedAt: '2026-12-01' }, t1)], [edit(edit(p0, { status: 'done', completedAt: '2026-12-02' }, t1), { status: 'active', completedAt: null }, t2)]);
+  check('項目: 完了と完了日は同じ側から取る', m.r.status === 'active' && m.r.completedAt === null && m.stable, m);
+  m = both('projects', [{ ...p0, memo: '古い版', updatedAt: t1 }], [{ ...p0, memo: '新しい', updatedAt: t2 }]);
+  check('項目: 印の無い記録は今までどおり新しい方', m.r.memo === '新しい' && m.r.updatedAt === t2 && m.stable, m);
+  const marked = edit(p0, { memo: '先', title: '先の題' }, t1);
+  m = both('projects', [edit(marked, { title: '間の題' }, t2)], [{ ...marked, memo: '古い版の変更', updatedAt: t3 }]);
+  check('項目: 印を知らない古い版が後から変えた物は負けない', m.r.memo === '古い版の変更' && m.stable, m);
+  m = both('projects', [edit({ ...marked, memo: '古い版の変更', updatedAt: t2 }, { title: '後の題' }, t3)], [{ ...marked, memo: '古い版の変更', updatedAt: t2 }]);
+  check('項目: 古い版の変更の上に新しい版が重ねても両方残る', m.r.memo === '古い版の変更' && m.r.title === '後の題' && m.stable, m);
+  const dueA = A.withAutoBilling({ ...p0, billingManual: false, dueDate: '2027-01-05' }, p0, null, new Set());
+  m = both('projects', [A.stampFields({ ...p0, billingManual: false }, dueA, t1)], [edit({ ...p0, billingManual: false }, { memo: 'm' }, t2)]);
+  check('項目: 納期と一緒に変わった請求月も残る', m.r.dueDate === '2027-01-05' && m.r.billingMonth === '2027-01' && m.r.memo === 'm' && m.stable, m);
+
+  const i0 = vm.runInContext("blankInvoice('2026-12|A')", A);
+  m = both('invoices', [edit(i0, { invoicedAt: '2026-12-01', projectIds: ['p1'] }, t1)], [edit(i0, { paidAt: '2026-12-02', projectIds: ['p1'] }, t2)]);
+  check('請求書: 発行と入金を別の端末で付けても両方残る', m.r.invoicedAt === '2026-12-01' && m.r.paidAt === '2026-12-02' && m.r.projectIds[0] === 'p1' && m.stable, m);
+  const i1 = edit(i0, { invoicedAt: '2026-12-01', projectIds: ['p1'] }, t1);
+  m = both('invoices', [edit(i1, { invoicedAt: null, projectIds: null }, t3)], [edit(i1, { paidAt: '2026-12-02' }, t2)]);
+  check('請求書: 発行の取り消しと入金が重なっても中身の動画が残る', m.r.invoicedAt === null && m.r.paidAt && m.r.projectIds?.[0] === 'p1' && m.stable, m);
+
+  const split = { split: vm.runInContext('SETTINGS_SPLIT', A) };
+  const s0 = { myName: 'a', bankInfo: { bank: 'x', no: '1' }, clientPrices: { A: { short: 1 }, B: { short: 1 } }, updatedAt: T0 };
+  m = both('settings', edit(s0, { clientPrices: { ...s0.clientPrices, A: { short: 2 } } }, t1, split), edit(s0, { clientPrices: { B: { short: 3 }, A: { short: 1 } }, myName: 'b' }, t2, split));
+  check('設定: 別のクライアントの単価はどちらも残る', m.r.clientPrices.A.short === 2 && m.r.clientPrices.B.short === 3 && m.r.myName === 'b' && m.stable, m);
+  m = both('settings', edit(s0, { clientPrices: { B: { short: 1 } } }, t1, split), edit(s0, { myName: 'c' }, t2, split));
+  check('設定: 消したクライアントは戻らない', !('A' in m.r.clientPrices) && m.r.myName === 'c' && m.stable, m);
+  m = both('settings', edit(s0, { bankInfo: { bank: 'y', no: '1' } }, t1, split), edit(s0, { bankInfo: { bank: 'x', no: '2' } }, t2, split));
+  check('設定: 振込先は半分ずつ混ざらない', J(m.r.bankInfo) === J({ bank: 'x', no: '2' }) && m.stable, m);
+
+  const w0 = { id: 'w', date: '2026-12-01', kind: '編集', isBreak: false, memo: '', startAt: t1, endAt: null, updatedAt: T0 };
+  m = both('worklogs', [edit(w0, { endAt: t2 }, t2)], [edit(w0, { memo: 'メモ' }, t3)]);
+  check('作業枠: 終わりとメモがどちらも残る', m.r.endAt === t2 && m.r.memo === 'メモ' && m.stable, m);
+  const q0 = { id: 'q', client: 'A', items: [], note: '', status: 'draft', updatedAt: T0 };
+  m = both('quotes', [edit(q0, { status: 'sent' }, t1)], [edit(q0, { note: 'n' }, t2)]);
+  check('見積書: 状態と備考がどちらも残る', m.r.status === 'sent' && m.r.note === 'n' && m.stable, m);
+
+  // 読み込み（丸ごと入れ替え）は、それより前の項目の印に負けない
+  const imported = A.applyClaudePatches(bundle([edit(p0, { memo: '前' }, t1)]), [{ id: 'im', at: t2, op: 'import', data: [{ ...p0, memo: '読み込み' }] }], new Set(), t2).data.projects[0];
+  m = both('projects', [imported], [edit(edit(p0, { memo: '前' }, t1), { title: '前の題' }, t1)]);
+  check('読み込み: 前の項目に負けない', m.r.memo === '読み込み' && m.r.title === 'p1' && m.stable, m);
+  m = both('projects', [imported], [edit(p0, { title: '後の題' }, t3)]);
+  check('読み込み: その後の変更は入る', m.r.memo === '読み込み' && m.r.title === '後の題' && m.stable, m);
+  // Claude の変更：別の項目をアプリで後から触っていても当たり、同じ項目ならアプリの値が残る
+  const ap = (cur, before) => A.applyClaudePatches(bundle([cur]), [{ id: 'u', at: t2, op: 'update', projectId: 'p1', before: { memo: before }, after: { memo: 'Claude' } }], new Set(), t3);
+  check('Claude: 別の項目を後から変えていても当たる', ap(edit(edit(p0, { memo: '1' }, t1), { title: 'x' }, t3), '0').data.projects[0].memo === 'Claude');
+  check('Claude: 同じ項目を後から変えていたらアプリの値', ap(edit(p0, { memo: '1' }, t3), '0').data.projects[0].memo === '1');
+  // 時計の進んだ端末の印より必ず後になる
+  const ahead = edit(p0, { memo: '1' }, t3);
+  m = both('projects', [ahead], [edit(ahead, { memo: '2' }, t1)]);
+  check('時計がずれていても、見てから変えた方が残る', m.r.memo === '2' && m.stable, m);
+
+  // でたらめな順の変更でも、3 台がどの順に合わせても同じ所に落ち着く
+  let seed = 7; const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const F = ['memo', 'title', 'progress', 'count', 'dueDate', 'status', 'completedAt', 'unitPrice', 'priceUnit', 'billingMonth'];
+  let bad = 0;
+  for (let round = 0; round < 300; round++) {
+    const dev = [0, 1, 2].map(() => bundle([p0]));
+    for (let s = 0; s < 12; s++) {
+      const d = rnd(3), f = F[rnd(F.length)], now = new Date(Date.parse(t1) + s * 1000 + rnd(3000)).toISOString();
+      const v = { count: rnd(9), dueDate: `2026-1${rnd(3)}-1${rnd(9)}`, billingMonth: `2026-1${rnd(3)}`, unitPrice: rnd(9) }[f] ?? `v${rnd(99)}`;
+      dev[d] = { ...dev[d], projects: [edit(dev[d].projects[0], { [f]: v }, now)] };
+      if (rnd(4) === 0) { const e = (d + 1) % 3; dev[d] = dev[e] = A.mergeData(dev[d], dev[e]); }
+    }
+    let hub = bundle([]);
+    for (let k = 0; k < 4; k++) for (const d of [0, 1, 2]) { hub = A.mergeData(dev[d], hub); dev[d] = hub; }
+    const before = J(hub);
+    for (const d of [2, 0, 1]) hub = A.mergeData(hub, dev[d]);
+    if (!dev.every((d) => A.sameData(d, hub)) || J(hub) !== before) bad++;
+  }
+  check('3 台で 300 通り: 全部同じ中身に落ち着き、書き合いが続かない', bad === 0, bad);
 
   for (const f of fs.readdirSync(tmp, { recursive: true }).map((x) => path.join(tmp, x)).reverse()) fs.statSync(f).isDirectory() ? fs.rmdirSync(f) : fs.unlinkSync(f);
   fs.rmdirSync(tmp);

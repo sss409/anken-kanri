@@ -19,7 +19,7 @@ function saveSettingsLocal(s) {
 
 function updateSettings(patch) {
   const cur = state.settings ?? { myName: '', bankInfo: {}, myAddressInfo: {}, note: '', addressees: {} };
-  saveSettingsLocal({ ...cur, ...patch, updatedAt: nowIso() });
+  saveSettingsLocal(stampFields(cur, { ...cur, ...patch }, nowIso(), { split: SETTINGS_SPLIT }));
   scheduleSync();
 }
 

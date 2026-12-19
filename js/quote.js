@@ -29,7 +29,7 @@ let quoteTimer = null;
 function changeQuote(patch, { now = false } = {}) {
   const q = currentQuote();
   if (!q) return null;
-  const next = { ...q, ...patch, updatedAt: nowIso() };
+  const next = stampFields(q, { ...q, ...patch }, nowIso());
   state.quotes.set(next.id, next);
   clearTimeout(quoteTimer);
   if (now) writeQuote(next.id);
@@ -52,7 +52,7 @@ function flushQuote() {
 }
 
 async function putQuote(q) {
-  const next = { ...q, updatedAt: nowIso() };
+  const next = stampFields(state.quotes.get(q.id), q, nowIso());
   state.quotes.set(next.id, next);
   await saveQuote(next);
   scheduleSync();
@@ -146,7 +146,7 @@ function closeQuote() {
   if (q && quoteIsEmpty(q)) {
     state.quotes.delete(q.id);
     // 一度でも書いた物は、別の窓・端末で生き返らないよう消した印を付けて残す（0.29.1）
-    if (q.updatedAt) saveQuote({ ...q, deletedAt: nowIso(), updatedAt: nowIso() });
+    if (q.updatedAt) saveQuote(stampFields(q, { ...q, deletedAt: nowIso() }, nowIso()));
   }
   quoteUi.id = null;
   if (state.tab === 'quotes') renderQuotes();
