@@ -428,7 +428,7 @@ def main():
     publish({'published': {'by': 'auto', 'youtube': yt}})
     check('手で貼った動画の題と公開日を埋める', proj(x['id'])['published'] == {'by': 'hand', 'youtube': yt})
     xp = {'id': '1000000000000000001', 'url': 'https://x.com/someone/status/1000000000000000001', 'title': '投稿の文', 'at': '2026-11-24'}
-    both = {'since': '2026-11-20', 'cands': [], 'x': 'ok'}
+    both = {'since': '2026-11-20', 'cands': [{**xp, 'like': ['似た言葉']}], 'x': 'ok'}
     publish({'published': {'by': 'auto', 'youtube': yt, 'x': xp}, 'publishCheck': both})
     check('手で YouTube を決めた案件に、見つけた X を足す', proj(x['id'])['published'] == {'by': 'hand', 'youtube': yt, 'x': xp}
           and proj(x['id'])['publishCheck'] == both)
