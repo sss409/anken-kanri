@@ -1,7 +1,7 @@
 // 公開の記録（0.40.0。0.41.0 で X も自動で見る）：納品した動画が、クライアントの YouTube・X に出たか
 //   published    … 決まった物。{ by: 'auto'|'hand', youtube?: { id, url, title, at }, x?: { id, url, title, at }, none?: true（公開しない）, not?: [違うと言われた動画の id] }
 //   publishCheck … PC の見張り（反応分析部の pub_watch.py）だけが書く。{ since: 最後の提出か完了の日, cands: [{ id, url, title, at, like?: [投稿の文で案件の内容と似ている言葉] }], noFile?: true（提出ファイルの記録が無く、動画の長さで確かめられない）, x?: X を 'ok' 見られている・'down' 確かめられていない（無ければ見ていない） }
-//   settings.clientVideos … クライアント → 最近の動画の一覧 [{ id, url, title, at, sec?: 長さ, thumb?: X の表紙 }]（0.43.0）。見張りだけが書き、「動画から選ぶ」に出す
+//   settings.clientVideos … クライアント → 最近の動画の一覧 [{ id, url, title, at, sec?: 長さ, thumb?: X の表紙, tall?: X の縦動画なら true（0.45.0） }]（0.43.0）。見張りだけが書き、「動画から選ぶ」に出す
 // 手で決めた物（by: 'hand'）は、見張りが上書きしない
 
 const PUBLISH_SITE = { youtube: 'YouTube', x: 'X' };
@@ -69,16 +69,20 @@ function publishTag(p) {
 
 // ---------- 動画から選ぶ（0.43.0） ----------
 
-const publishPick = { id: null, site: 'youtube', q: '' }; // 一覧を開いている案件と、見ているサイト・探す言葉
+const PUBLISH_SHAPE = { long: '横動画', short: 'ショート' };
+const publishPick = { id: null, site: 'youtube', shape: 'long', q: '' }; // 一覧を開いている案件と、見ているサイト・横かショートか・探す言葉
 
-const clientVideos = (name, site) => (state.settings?.clientVideos?.[name] ?? []).filter((v) => parsePublishUrl(v.url)?.site === site);
+// 横動画かショートか。YouTube は URL、X は縦動画の印（tall）で分ける
+const videoShape = (v) => (v.tall || parsePublishUrl(v.url)?.url.includes('/shorts/') ? 'short' : 'long');
+const clientVideos = (name, site, shape) => (state.settings?.clientVideos?.[name] ?? [])
+  .filter((v) => parsePublishUrl(v.url)?.site === site && (!shape || videoShape(v) === shape));
 const findClientVideo = (name, id) => (state.settings?.clientVideos?.[name] ?? []).find((v) => v.id === id) ?? null;
 const videoLength = (sec) => (sec > 0 ? `${Math.floor(Math.round(sec) / 60)}:${String(Math.round(sec) % 60).padStart(2, '0')}` : '');
 
 // 表紙。YouTube は動画の id から分かる。X は見張りが控えた物（X の画像の置き場だけ）
 function videoThumb(v, site) {
   const src = site === 'youtube' ? `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg` : /^https:\/\/pbs\.twimg\.com\//.test(v.thumb ?? '') ? v.thumb : '';
-  return `<span class="publish-thumb">${src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</span>`;
+  return `<span class="publish-thumb${videoShape(v) === 'short' ? ' tall' : ''}">${src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</span>`;
 }
 
 // 題の検索。全角・半角と大文字・小文字を区別せず、空白で区切った言葉を全部含む物
@@ -88,9 +92,9 @@ function videoMatches(v, q) {
 }
 
 function publishPickList(p) {
-  const { site, q } = publishPick;
-  const all = clientVideos(p.client, site);
-  if (!all.length) return `<p class="muted publish-state">${esc(p.client)} の ${PUBLISH_SITE[site]} の動画の一覧はまだありません。下の欄に URL を貼って入れられます。</p>`;
+  const { site, shape, q } = publishPick;
+  const all = clientVideos(p.client, site, shape);
+  if (!all.length) return `<p class="muted publish-state">${esc(p.client)} の ${PUBLISH_SITE[site]} の${PUBLISH_SHAPE[shape]}は、まだ一覧にありません。下の欄に URL を貼って入れられます。</p>`;
   const used = new Map(state.projects.filter((x) => x.id !== p.id && x.published?.[site]).map((x) => [x.published[site].id, x.title]));
   const rows = all.filter((v) => videoMatches(v, q)).map((v) => {
     const mine = p.published?.[site]?.id === v.id;
@@ -98,27 +102,34 @@ function publishPickList(p) {
     return `<li><button type="button" class="publish-video${mine ? ' mine' : ''}" data-publish="choose" data-id="${p.id}" data-video="${esc(v.id)}"${mine ? ' disabled' : ''}>
       ${videoThumb(v, site)}
       <span class="publish-video-text"><span class="publish-video-title">${esc(v.title || '（文なし）')}</span>
-      <span class="muted">${[v.at ? shortDate(v.at) : '', videoLength(v.sec), parsePublishUrl(v.url).url.includes('/shorts/') ? 'ショート' : ''].filter(Boolean).join('・')} ${mark}</span></span></button></li>`;
+      <span class="muted">${[v.at ? shortDate(v.at) : '', videoLength(v.sec)].filter(Boolean).join('・')} ${mark}</span></span></button></li>`;
   });
   return rows.length ? `<ul class="publish-videos">${rows.join('')}</ul>` : '<p class="muted publish-state">題に合う動画はありません。</p>';
 }
 
 function publishPicker(p) {
   if (publishPick.id !== p.id) return '';
-  const tab = (site) => `<button type="button" class="small ${publishPick.site === site ? 'active' : 'ghost'}" data-publish="list-${site}" data-id="${p.id}" aria-pressed="${publishPick.site === site}">${PUBLISH_SITE[site]} ${clientVideos(p.client, site).length}</button>`;
+  const tab = (key, label, on, count) => `<button type="button" class="small ${on ? 'active' : 'ghost'}" data-publish="list-${key}" data-id="${p.id}" aria-pressed="${on}">${label} ${count}</button>`;
+  const sites = Object.keys(PUBLISH_SITE).map((s) => tab(s, PUBLISH_SITE[s], publishPick.site === s, clientVideos(p.client, s).length));
+  const shapes = Object.keys(PUBLISH_SHAPE).map((s) => tab(s, PUBLISH_SHAPE[s], publishPick.shape === s, clientVideos(p.client, publishPick.site, s).length));
   return `<div class="publish-picker">
-      <div class="publish-form">${tab('youtube')}${tab('x')}
+      <div class="publish-form">${sites.join('')}</div>
+      <div class="publish-form">${shapes.join('')}
         <input type="search" id="publish-q" value="${esc(publishPick.q)}" placeholder="題で探す" aria-label="動画の題で探す"></div>
       <div id="publish-pick-list">${publishPickList(p)}</div></div>`;
 }
 
-// 一覧の開け閉めとサイトの切り替え（記録は変えない）。当てはまらない操作なら false
+// 一覧の開け閉めと、サイト・横動画かショートかの切り替え（記録は変えない）。当てはまらない操作なら false
 function switchPicker(p, act) {
   if (act === 'list') {
     const on = publishedSites(p);
-    Object.assign(publishPick, { id: publishPick.id === p.id ? null : p.id, site: on.includes('youtube') && !on.includes('x') ? 'x' : 'youtube', q: '' });
-  } else if (act === 'list-youtube' || act === 'list-x') publishPick.site = act.slice(5);
+    // 初めは案件の種類（横動画・ショート）に合わせる
+    Object.assign(publishPick, { id: publishPick.id === p.id ? null : p.id, site: on.includes('youtube') && !on.includes('x') ? 'x' : 'youtube', shape: p.kind === 'short' ? 'short' : 'long', q: '' });
+  } else if (PUBLISH_SITE[act.slice(5)]) publishPick.site = act.slice(5);
+  else if (PUBLISH_SHAPE[act.slice(5)]) publishPick.shape = act.slice(5);
   else return false;
+  const list = document.querySelector('.publish-videos');
+  if (list) list.scrollTop = 0; // 切り替えた一覧は上から見せる
   renderDetail();
   return true;
 }

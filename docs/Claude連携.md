@@ -147,7 +147,7 @@ python anken.py restore 1120_テスト
 | コマンド | すること |
 |---|---|
 | `publish --file <json> [--dry-run]` | `{案件id: {published, publishCheck}}` をまとめて案件に入れる。反応分析部の `pub_watch.py` が使う（毎日 13:00 と、2 時間ごと） |
-| `videos --file <json> [--dry-run]` | クライアントごとの動画の一覧 `{クライアント: [{id, url, title, at, sec?, thumb?}]}` を設定の `clientVideos` に入れる（0.43.0）。案件の詳細の「動画から選ぶ」に出る。ファイルに無いクライアントの一覧は消える。写しが 0.43.0 より前なら書かない |
+| `videos --file <json> [--dry-run]` | クライアントごとの動画の一覧 `{クライアント: [{id, url, title, at, sec?, thumb?, tall?}]}` を設定の `clientVideos` に入れる（0.43.0）。案件の詳細の「動画から選ぶ」に出る。`/shorts/` の URL と `tall: true`（X の縦動画、0.45.0）はショート、ほかは横動画に入る。ファイルに無いクライアントの一覧は消える。写しが 0.43.0 より前なら書かない |
 
 - `published`: `{by: auto か hand, youtube?: {id, url, title, at}, x?: {…}, none?: true, not?: [動画id]}`。`none` は公開しない、`not` は「違う」と言われた動画
 - `publishCheck`: `{since, cands: [{id, url, title, at, like?}], noFile?: true, x?: ok か down}`。見張りだけが書く。`since` は最後の提出か完了の日、`noFile` は提出ファイルの記録が無く長さで確かめられない物。`x`（0.41.0）は X の投稿を見られているか（`down` は 1 日以上読めていない。無ければ X を見ていない）。`like`（0.42.0）は X の投稿の文で案件の内容と似ている言葉。公開が見つかった後も、もう片方のサイトのために書く
