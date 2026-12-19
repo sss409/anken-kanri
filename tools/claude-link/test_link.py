@@ -437,6 +437,31 @@ def main():
     check('「違う」と言われた X の投稿は入れない', 'x' not in proj(x['id'])['published'])
     rc, out = publish({'published': {'by': 'auto', 'youtube': {**yt, 'url': 'javascript:alert(1)'}}})
     check('変な URL は止める', rc == 1, out)
+    app({x['id']: {'published': {'by': 'hand', 'youtube': {**yt, 'title': '', 'at': '2026-11-01'}}}})
+    publish({'published': {'by': 'auto', 'youtube': yt}})
+    check('手で入れた公開日は残し、題だけ埋める', proj(x['id'])['published'] == {'by': 'hand', 'youtube': {**yt, 'at': '2026-11-01'}})
+
+    # 動画の一覧（settings.clientVideos、0.43.0）
+    def videos(data, *opt):
+        pf.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+        r = claude('videos', '--file', str(pf), *opt)
+        app()
+        return r, appdata()['settings'].get('clientVideos')
+    os.environ['FAKE_APP_VERSION'] = '0.42.0'; app(); del os.environ['FAKE_APP_VERSION']
+    pf.write_text(json.dumps({'テスト客': [yt]}), encoding='utf-8')
+    rc, out = claude('videos', '--file', str(pf))
+    check('アプリが 0.43.0 より前なら動画の一覧を書かない', rc == 1 and '0.43.0' in out, out)
+    app()
+    (rc, out), cv = videos({'テスト客': [yt]}, '--dry-run')
+    check('videos --dry-run は書かない', rc == 0 and not cv, out)
+    (rc, out), cv = videos({'テスト客': [yt, xp], 'テスト客2': [yt]})
+    check('クライアントごとの動画の一覧が入る', rc == 0 and cv == {'テスト客': [yt, xp], 'テスト客2': [yt]}, out)
+    (rc, out), _ = videos({'テスト客': [yt, xp], 'テスト客2': [yt]})
+    check('同じ一覧は書き直さない', rc == 0 and '変わりはありません' in out, out)
+    (rc, out), cv = videos({'テスト客': [xp]})
+    check('一覧の入れ替えと、無くなったクライアント', rc == 0 and cv == {'テスト客': [xp]}, out)
+    (rc, out), cv = videos({'テスト客': [{**yt, 'url': 'javascript:alert(1)'}]})
+    check('動画の一覧の変な URL は止める', rc == 1 and cv == {'テスト客': [xp]}, out)
 
     # 作業枠（worklogs、0.21.0・0.23.0 で種類と休憩）
     os.environ['FAKE_APP_VERSION'] = '0.22.0'; app(); del os.environ['FAKE_APP_VERSION']

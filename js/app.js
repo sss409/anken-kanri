@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.42.0';
+const APP_VERSION = '0.43.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1207,16 +1207,23 @@ function detailHtml(p) {
 function renderDetail() {
   const p = byId(state.detailId);
   if (!p) { if ($('project-detail').open) $('project-detail').close(); return; }
-  const typed = $('publish-url')?.dataset.for === p.id ? $('publish-url').value : ''; // 同期で描き直しても、書きかけの URL を残す
+  // 同期で描き直しても、書きかけの URL・公開日、探している所、一覧の位置を残す
+  const same = $('publish-url')?.dataset.for === p.id;
+  const typed = same ? ['publish-url', 'publish-at'].map((id) => [id, $(id).value]) : [];
+  const focus = same && ['publish-url', 'publish-at', 'publish-q'].includes(document.activeElement?.id) ? document.activeElement.id : null;
+  const scroll = same ? document.querySelector('.publish-videos')?.scrollTop : 0;
   const h = detailHtml(p);
   $('project-detail-head').innerHTML = h.head;
   $('project-detail-body').innerHTML = h.body;
   $('project-detail-foot').innerHTML = h.foot;
-  $('publish-url').value = typed;
+  for (const [id, value] of typed) $(id).value = value;
+  if (focus) $(focus)?.focus();
+  if (scroll && document.querySelector('.publish-videos')) document.querySelector('.publish-videos').scrollTop = scroll;
 }
 
 function openDetail(id) {
   state.detailId = id;
+  publishPick.id = null;
   renderDetail();
   $('project-detail-body').scrollTop = 0;
   if (!$('project-detail').open) $('project-detail').showModal();
@@ -2484,6 +2491,11 @@ async function importData(file) {
 // ---------- 起動 ----------
 
 function bindGlobal() {
+  $('project-detail-body').addEventListener('input', (e) => {
+    if (e.target.id !== 'publish-q') return;
+    publishPick.q = e.target.value;
+    $('publish-pick-list').innerHTML = publishPickList(byId(state.detailId));
+  });
   $('tabs').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-tab]');
     if (b) setTab(b.dataset.tab);

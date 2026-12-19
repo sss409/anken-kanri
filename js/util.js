@@ -109,7 +109,7 @@ function byDueThenNo(a, b) {
 
 const FIELD_META = new Set(['id', 'key', 'createdAt', 'updatedAt', 'changedBy', 'fieldAt']);
 // 1 段下（クライアントごとなど）まで分けて合わせる設定。振込先・住所は半分ずつ混ざると困るので 1 かたまりのまま
-const SETTINGS_SPLIT = new Set(['addressees', 'honorifics', 'clientPrices', 'clientColors', 'clientLinks', 'clientIcons', 'billingRules', 'fileNameRules']);
+const SETTINGS_SPLIT = new Set(['addressees', 'honorifics', 'clientPrices', 'clientColors', 'clientLinks', 'clientIcons', 'clientVideos', 'billingRules', 'fileNameRules']);
 const NO_SPLIT = new Set();
 
 const isPlainObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);

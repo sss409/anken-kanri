@@ -627,7 +627,8 @@ def merge_published(cur: dict | None, new: dict) -> dict:
     for site in ('youtube', 'x'):
         v, old = new.get(site), cur.get(site)
         if v and not cur.get('none') and v['id'] not in (cur.get('not') or []) and (not old or old.get('id') == v['id']):
-            out[site] = {**v, 'url': old['url']} if old else v
+            # 手で入れた公開日・一覧から選んだ題はそのまま残し、空いている所だけ埋める
+            out[site] = {**v, **{k: x for k, x in old.items() if x}} if old else v
     return out
 
 
@@ -665,6 +666,32 @@ def cmd_publish(a) -> None:
     else:
         save_patches(patches, m, ib)
         print(f'受け箱に追加しました（{len(patches)} 件）')
+
+
+VIDEOS_APP = (0, 43, 0)
+
+
+def cmd_videos(a) -> None:
+    """クライアントごとの動画の一覧（settings.clientVideos）。案件の詳細の「動画から選ぶ」に出る。ファイルに無いクライアントは消す"""
+    new = json.loads(Path(a.file).read_text(encoding='utf-8'))
+    for v in (v for vs in new.values() for v in vs):
+        if not PUBLISH_URL.fullmatch(v.get('url') or ''):
+            raise Stop(f'動画の URL の形が違います: {v.get("url")}')
+    m, ib = load_mirror(), load_inbox()
+    if app_version(m) < VIDEOS_APP:
+        raise Stop(f'動画の一覧はアプリ v{".".join(map(str, VIDEOS_APP))} 以降が取り込みます。写しは v{m.get("appVersion") or "?"} が書いたもの')
+    v = view(m, ib)
+    gone = [c for c in v['settings'].get('clientVideos') or {} if c not in new]
+    patch = settings_patch(v, [(['clientVideos', c], vs) for c, vs in new.items()] + [(['clientVideos', c], DEL) for c in gone], '公開の見張り')
+    if not patch:
+        print('動画の一覧に変わりはありません')
+        return
+    names = '・'.join(f'{c["path"][1]} {len(c.get("after") or [])} 本' for c in patch['changes'])
+    if a.dry_run:
+        print(f'動画の一覧: {names}（--dry-run なので書いていません）')
+        return
+    save_patches([patch], m, ib)
+    print(f'動画の一覧を受け箱に追加しました（{names}）')
 
 
 # ---------- プロジェクトファイル（projectFile、アプリ 0.31.0 から一覧に「開く」が出る） ----------
@@ -2823,6 +2850,8 @@ def main() -> int:
     s.add_argument('--dry-run', action='store_true'); s.add_argument('--all', action='store_true')
     s = sub.add_parser('publish', help='YouTube・X に公開された動画を案件に入れる（pub_watch.py が使う）')
     s.add_argument('--file', required=True, help='{案件id: {published, publishCheck}} の JSON'); s.add_argument('--dry-run', action='store_true')
+    s = sub.add_parser('videos', help='クライアントごとの動画の一覧を入れる（案件の詳細の「動画から選ぶ」。pub_watch.py が使う）')
+    s.add_argument('--file', required=True, help='{クライアント: [{id, url, title, at, sec?, thumb?}]} の JSON'); s.add_argument('--dry-run', action='store_true')
     s = sub.add_parser('projectfiles', help='PC の .prproj を案件のプロジェクトファイルに入れる（一覧に「開く」が出る）')
     s.add_argument('--dry-run', action='store_true')
     s = sub.add_parser('link', help='jobs のファイルに案件を結び付ける'); s.add_argument('job'); s.add_argument('query')
@@ -2844,7 +2873,7 @@ def main() -> int:
          'billing': cmd_billing, 'bill': cmd_bill, 'director': cmd_director, 'calendar': cmd_calendar, 'clients': cmd_clients,
          'price': cmd_price, 'extra-item': cmd_extra_item, 'editor': cmd_editor, 'setting': cmd_setting, 'invoice': cmd_invoice,
          'export': cmd_export, 'import': cmd_import,
-         'company': cmd_company, 'daily': cmd_daily, 'sync': cmd_sync, 'deliveries': cmd_deliveries, 'projectfiles': cmd_projectfiles, 'publish': cmd_publish, 'link': cmd_link, 'work': cmd_work}[a.cmd](a)
+         'company': cmd_company, 'daily': cmd_daily, 'sync': cmd_sync, 'deliveries': cmd_deliveries, 'projectfiles': cmd_projectfiles, 'publish': cmd_publish, 'videos': cmd_videos, 'link': cmd_link, 'work': cmd_work}[a.cmd](a)
         sync_after_write()
     except Stop as e:
         print(f'止めました: {e}', file=sys.stderr)

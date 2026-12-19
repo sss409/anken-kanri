@@ -1,6 +1,7 @@
 // 公開の記録（0.40.0。0.41.0 で X も自動で見る）：納品した動画が、クライアントの YouTube・X に出たか
 //   published    … 決まった物。{ by: 'auto'|'hand', youtube?: { id, url, title, at }, x?: { id, url, title, at }, none?: true（公開しない）, not?: [違うと言われた動画の id] }
 //   publishCheck … PC の見張り（反応分析部の pub_watch.py）だけが書く。{ since: 最後の提出か完了の日, cands: [{ id, url, title, at, like?: [投稿の文で案件の内容と似ている言葉] }], noFile?: true（提出ファイルの記録が無く、動画の長さで確かめられない）, x?: X を 'ok' 見られている・'down' 確かめられていない（無ければ見ていない） }
+//   settings.clientVideos … クライアント → 最近の動画の一覧 [{ id, url, title, at, sec?: 長さ, thumb?: X の表紙 }]（0.43.0）。見張りだけが書き、「動画から選ぶ」に出す
 // 手で決めた物（by: 'hand'）は、見張りが上書きしない
 
 const PUBLISH_SITE = { youtube: 'YouTube', x: 'X' };
@@ -60,9 +61,66 @@ function publishTag(p) {
   if (cands.length) return `${on}<button type="button" class="publish-tag cand" data-open-detail="${p.id}" title="この案件の動画かもしれない公開が見つかった。押すと選べる">公開の候補 ${cands.length} 本</button>`;
   if (on) return on;
   if (!isUnpublished(p)) return '';
-  if (p.publishCheck.noFile) return '<span class="publish-tag off" title="提出した動画の記録が無く、長さで確かめられない。案件の詳細で URL を貼れる">公開 未確認</span>';
+  const open = (title, label) => `<button type="button" class="publish-tag off" data-open-detail="${p.id}" title="${title}押すと、動画を選ぶか URL を入れられる">${label}</button>`;
+  if (p.publishCheck.noFile) return open('提出した動画の記録が無く、長さで確かめられない。', '公開 未確認');
   const days = p.publishCheck.since ? diffDays(p.publishCheck.since, todayStr()) : 0;
-  return `<span class="publish-tag off" title="提出（完了）から数えた日数。${publishMissing(p)}">未公開${days > 0 ? ` ${days}日` : ''}</span>`;
+  return open(`提出（完了）から数えた日数。${publishMissing(p)}`, `未公開${days > 0 ? ` ${days}日` : ''}`);
+}
+
+// ---------- 動画から選ぶ（0.43.0） ----------
+
+const publishPick = { id: null, site: 'youtube', q: '' }; // 一覧を開いている案件と、見ているサイト・探す言葉
+
+const clientVideos = (name, site) => (state.settings?.clientVideos?.[name] ?? []).filter((v) => parsePublishUrl(v.url)?.site === site);
+const findClientVideo = (name, id) => (state.settings?.clientVideos?.[name] ?? []).find((v) => v.id === id) ?? null;
+const videoLength = (sec) => (sec > 0 ? `${Math.floor(Math.round(sec) / 60)}:${String(Math.round(sec) % 60).padStart(2, '0')}` : '');
+
+// 表紙。YouTube は動画の id から分かる。X は見張りが控えた物（X の画像の置き場だけ）
+function videoThumb(v, site) {
+  const src = site === 'youtube' ? `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg` : /^https:\/\/pbs\.twimg\.com\//.test(v.thumb ?? '') ? v.thumb : '';
+  return `<span class="publish-thumb">${src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</span>`;
+}
+
+// 題の検索。全角・半角と大文字・小文字を区別せず、空白で区切った言葉を全部含む物
+function videoMatches(v, q) {
+  const flat = (s) => String(s ?? '').normalize('NFKC').toLowerCase();
+  return flat(q).split(/\s+/).every((w) => flat(v.title).includes(w));
+}
+
+function publishPickList(p) {
+  const { site, q } = publishPick;
+  const all = clientVideos(p.client, site);
+  if (!all.length) return `<p class="muted publish-state">${esc(p.client)} の ${PUBLISH_SITE[site]} の動画の一覧はまだありません。下の欄に URL を貼って入れられます。</p>`;
+  const used = new Map(state.projects.filter((x) => x.id !== p.id && x.published?.[site]).map((x) => [x.published[site].id, x.title]));
+  const rows = all.filter((v) => videoMatches(v, q)).map((v) => {
+    const mine = p.published?.[site]?.id === v.id;
+    const mark = mine ? '<span class="publish-tag on">この案件</span>' : used.has(v.id) ? `<span class="publish-used">「${esc(used.get(v.id))}」に使用中</span>` : '';
+    return `<li><button type="button" class="publish-video${mine ? ' mine' : ''}" data-publish="choose" data-id="${p.id}" data-video="${esc(v.id)}"${mine ? ' disabled' : ''}>
+      ${videoThumb(v, site)}
+      <span class="publish-video-text"><span class="publish-video-title">${esc(v.title || '（文なし）')}</span>
+      <span class="muted">${[v.at ? shortDate(v.at) : '', videoLength(v.sec), parsePublishUrl(v.url).url.includes('/shorts/') ? 'ショート' : ''].filter(Boolean).join('・')} ${mark}</span></span></button></li>`;
+  });
+  return rows.length ? `<ul class="publish-videos">${rows.join('')}</ul>` : '<p class="muted publish-state">題に合う動画はありません。</p>';
+}
+
+function publishPicker(p) {
+  if (publishPick.id !== p.id) return '';
+  const tab = (site) => `<button type="button" class="small ${publishPick.site === site ? 'active' : 'ghost'}" data-publish="list-${site}" data-id="${p.id}" aria-pressed="${publishPick.site === site}">${PUBLISH_SITE[site]} ${clientVideos(p.client, site).length}</button>`;
+  return `<div class="publish-picker">
+      <div class="publish-form">${tab('youtube')}${tab('x')}
+        <input type="search" id="publish-q" value="${esc(publishPick.q)}" placeholder="題で探す" aria-label="動画の題で探す"></div>
+      <div id="publish-pick-list">${publishPickList(p)}</div></div>`;
+}
+
+// 一覧の開け閉めとサイトの切り替え（記録は変えない）。当てはまらない操作なら false
+function switchPicker(p, act) {
+  if (act === 'list') {
+    const on = publishedSites(p);
+    Object.assign(publishPick, { id: publishPick.id === p.id ? null : p.id, site: on.includes('youtube') && !on.includes('x') ? 'x' : 'youtube', q: '' });
+  } else if (act === 'list-youtube' || act === 'list-x') publishPick.site = act.slice(5);
+  else return false;
+  renderDetail();
+  return true;
 }
 
 // 案件の詳細の「公開」の節
@@ -82,14 +140,19 @@ function publishSection(p) {
     ${state ? `<p class="muted publish-state">${state}</p>` : ''}
     ${on.length || cands.length ? `<ul class="delivery-list pd-deliveries">${on.join('')}${cands.join('')}</ul>` : ''}
     <div class="publish-form">
-      <input type="url" inputmode="url" id="publish-url" data-for="${p.id}" placeholder="YouTube か X の動画の URL を貼る" aria-label="公開した動画の URL">
-      ${btn('add', '入れる')}
+      <button type="button" class="small" data-publish="list" data-id="${p.id}" aria-expanded="${publishPick.id === p.id}">${publishPick.id === p.id ? '一覧を閉じる' : '動画から選ぶ'}</button>
       ${none ? btn('watch', '公開を待つに戻す') : on.length ? '' : btn('none', '公開しない')}
+    </div>
+    ${publishPicker(p)}
+    <div class="publish-form">
+      <input type="url" inputmode="url" id="publish-url" data-for="${p.id}" placeholder="YouTube か X の動画の URL を貼る" aria-label="公開した動画の URL">
+      <input type="date" id="publish-at" aria-label="公開日（空なら自動で入る）" title="公開日。空なら後で自動で入る">
+      ${btn('add', '手で入れる')}
     </div>`;
 }
 
-// 押した操作 → 新しい published（変えられない時は null）
-function nextPublished(p, act, videoId, url) {
+// 押した操作 → 新しい published（変えられない時は null）。typed は手で入れた { url, at }
+function nextPublished(p, act, videoId, typed = {}) {
   const cur = { ...(p.published ?? {}), by: 'hand' };
   const refuse = (id) => [...new Set([...(cur.not ?? []), id])];
   if (act === 'none') return { by: 'hand', none: true, ...(cur.not ? { not: cur.not } : {}) };
@@ -97,21 +160,25 @@ function nextPublished(p, act, videoId, url) {
   if (act === 'watch') { delete cur.none; return cur; }
   if (act === 'clear-youtube' || act === 'clear-x') { delete cur[act.slice(6)]; return { ...cur, not: refuse(videoId) }; }
   const cand = act === 'pick' ? (p.publishCheck?.cands ?? []).find((c) => c.id === videoId) : null;
-  const v = parsePublishUrl(act === 'pick' ? cand?.url : url);
+  const chosen = act === 'pick' ? cand : act === 'choose' ? findClientVideo(p.client, videoId) : null;
+  const v = parsePublishUrl(act === 'add' ? typed.url : chosen?.url);
   if (!v) return null;
+  const known = chosen ?? findClientVideo(p.client, v.id); // 貼った URL が一覧にあれば、題と公開日もその場で入る
   delete cur.none;
   const not = (cur.not ?? []).filter((id) => id !== v.id);
   if (not.length) cur.not = not; else delete cur.not;
-  return { ...cur, [v.site]: { id: v.id, url: v.url, title: cand?.title ?? '', at: cand?.at ?? null } };
+  return { ...cur, [v.site]: { id: v.id, url: v.url, title: known?.title ?? '', at: typed.at || known?.at || null } };
 }
 
 async function handlePublish(t) {
   const p = byId(t.dataset.id);
-  if (!p) return;
+  if (!p || switchPicker(p, t.dataset.publish)) return;
+  const act = t.dataset.publish;
   const before = p.published ?? null;
-  const next = nextPublished(p, t.dataset.publish, t.dataset.video, $('publish-url')?.value);
+  const next = nextPublished(p, act, t.dataset.video, act === 'add' ? { url: $('publish-url')?.value, at: $('publish-at')?.value } : {});
   if (!next) { showToast('YouTube の動画か X の投稿の URL を貼ってください', null); return; }
-  if ($('publish-url')) $('publish-url').value = '';
+  if (act === 'add') for (const id of ['publish-url', 'publish-at']) $(id).value = '';
+  if (act === 'choose') publishPick.id = null;
   await upsert({ ...p, published: next });
   showToast('公開の記録を変えました', () => upsert({ ...byId(p.id), published: before }));
 }
