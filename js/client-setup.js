@@ -4,7 +4,6 @@
 const ClientSetup = (() => {
   const ORDER = ['youtube', 'twitch', 'x'];     // X は YouTube・Twitch で見つけた人の紹介欄からも探すので最後
   const KINDS = { short: 'ショート', long: 'ロング' };
-  const X_ICONS = 2;                            // X の候補でアイコンを取りに行く数（取れる回数に 1 日の上限がある）
 
   let name = '';            // 開いているクライアント
   let found = {};           // { youtube: { list, note }, … } 名前検索の結果
@@ -151,11 +150,10 @@ const ClientSetup = (() => {
     renderFound('x');
     await find('x', word, my, { youtube: guess('youtube'), twitch: guess('twitch') });
     if (my !== searchNo) return;
-    for (const c of found.x.list.slice(0, X_ICONS)) {
-      try { c.avatar = await fetchIcon('x', c.handle.replace(/^@/, '')); } catch { continue; }
-      if (my !== searchNo) return;
-      renderFound('x');
-    }
+    await Promise.all(found.x.list.map(async (c) => {
+      try { c.avatar = await fetchIcon('x', c.handle.replace(/^@/, '')); } catch { return; }
+      if (my === searchNo) renderFound('x');
+    }));
   }
 
   // ---------- 変える ----------

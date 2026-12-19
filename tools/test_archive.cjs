@@ -99,4 +99,12 @@ eq(parseSocial('youtube', 'https://m.youtube.com/@example/shorts'), '@example');
 eq(parseSocial('x', 'https://twitter.com/example?s=20'), 'example');
 eq(parseSocial('x', 'https://x.com/home'), null);
 
+// X のアイコンの場所（大きい画像を先に、X 以外の場所は使わない）
+const xAvatarUrls = vm.runInThisContext(`(${app.match(/^function xAvatarUrls[\s\S]*?^}/m)[0]})`);
+const pic = 'https://pbs.twimg.com/profile_images/1/abc';
+eq(xAvatarUrls({ user: { avatar_url: `${pic}_normal.jpg` } }), [`${pic}_400x400.jpg`, `${pic}_normal.jpg`]);
+eq(xAvatarUrls({ profile_image_url: `${pic}.png` }), [`${pic}.png`]);
+eq(xAvatarUrls({ user: { avatar_url: 'https://example.com/a_normal.jpg' } }), []);
+eq(xAvatarUrls({}), []);
+
 console.log(`OK ${n} 件`);

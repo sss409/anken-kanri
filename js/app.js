@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.47.0';
+const APP_VERSION = '0.47.1';
 
 const $ = (id) => document.getElementById(id);
 
@@ -272,7 +272,36 @@ async function squareIcon(url) {
   return canvas.toDataURL('image/jpeg', 0.85);
 }
 
-// アイコンを取る。avatar（名前検索で分かった画像の URL）→ 控え → PC の配信サーバー → unavatar.io の順（見つからなければ例外）
+// X のアイコンの URL。X は本人の画像の場所を直接は教えてくれないので、公開プロフィールを返す外部のサービスに聞く
+// 画像そのものは X（pbs.twimg.com）から読む。_normal は 48px と小さいので、大きい方を先に試す
+const X_PROFILE = ['https://api.fxtwitter.com/', 'https://api.vxtwitter.com/'];
+function xAvatarUrls(profile) {
+  const url = profile?.user?.avatar_url || profile?.profile_image_url || '';
+  if (!/^https:\/\/(pbs|abs)\.twimg\.com\//.test(url)) return [];
+  return [...new Set([url.replace(/_normal(\.\w+)$/, '_400x400$1'), url])];
+}
+async function xIcon(id) {
+  let missing = 0;
+  for (const base of [...X_PROFILE, ...X_PROFILE]) { // どちらも時々失敗するので 2 周まで
+    if (missing >= X_PROFILE.length) break;
+    try {
+      const res = await fetch(base + encodeURIComponent(id), { signal: AbortSignal.timeout(10000) });
+      if (res.status === 404) missing++;
+      if (!res.ok) continue;
+      for (const url of xAvatarUrls(await res.json())) {
+        try { return await squareIcon(url); } catch { /* 次の大きさ・次のサービスで取り直す */ }
+      }
+    } catch { /* 次のサービスで取り直す */ }
+  }
+  try {
+    return await squareIcon(unavatarUrl('x', id));
+  } catch (e) {
+    throw missing ? new Error('アカウントが見つかりませんでした') : e;
+  }
+}
+const unavatarUrl = (type, id) => `https://unavatar.io/${type}/${encodeURIComponent(id)}?fallback=false`;
+
+// アイコンを取る。avatar（名前検索で分かった画像の URL）→ 控え → X は xIcon、ほかは PC の配信サーバー → unavatar.io の順（見つからなければ例外）
 async function fetchIcon(type, id, { avatar = '', fresh = false } = {}) {
   if (!avatar && !fresh) {
     const hit = cachedIcon(type, id);
@@ -281,7 +310,7 @@ async function fetchIcon(type, id, { avatar = '', fresh = false } = {}) {
   let src = '';
   const direct = avatar || await Archive.avatarOf(type, id);
   if (direct) { try { src = await squareIcon(direct); } catch { /* 下で取り直す */ } }
-  src ||= await squareIcon(`https://unavatar.io/${type}/${encodeURIComponent(id)}?fallback=false`);
+  src ||= type === 'x' ? await xIcon(id) : await squareIcon(unavatarUrl(type, id));
   keepIcon(type, id, src);
   return src;
 }
@@ -316,6 +345,17 @@ async function updateClientIcon(name, got = {}) {
     }
   }
   return { ok: false, error: lastError?.message ?? '取得できませんでした' };
+}
+
+// リンクはあるのにアイコンが無い・選んだ所と違う所の物のままのクライアントを、開いた時に取り直す（前に取れなかった分）
+async function fillMissingIcons() {
+  for (const name of Object.keys(state.settings?.clientLinks ?? {})) {
+    const icon = state.settings.clientIcons?.[name];
+    const want = state.settings.clientIconFrom?.[name];
+    const first = iconSources(name)[0]?.[0];
+    if (!first || (icon?.src && !(first === want && icon.from !== want))) continue;
+    if ((await updateClientIcon(name)).ok) renderAll();
+  }
 }
 
 // リンクを入れた時：確かめて保存し、今のアイコンに関わる時だけ取り直して知らせる（単価タブ・案件の詳細・クライアントの設定から使う）
@@ -2810,6 +2850,7 @@ async function init() {
   Link.onChange = () => { if (settingsOpen()) renderLink(); };
   bindPeers();
   initSync({ getLocal: freshLocal, applyMerged: applyData, onStatus: renderSyncStatus });
+  setTimeout(fillMissingIcons, 3000); // 開いてすぐの描画と同期のあとで
   // ホーム画面に追加したとき、電波がなくても開けるようにする（https か localhost のときだけ）
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     navigator.serviceWorker.register('sw.js').catch(() => {});
