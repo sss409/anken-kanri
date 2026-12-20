@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.49.0';
+const APP_VERSION = '0.49.1';
 
 const $ = (id) => document.getElementById(id);
 
@@ -2020,7 +2020,7 @@ function renderCalendar() {
 
   const items = state.projects
     .filter((p) => state.showDoneOnCal || p.status === 'active')
-    .sort((a, b) => a.startDate.localeCompare(b.startDate) || a.dueDate.localeCompare(b.dueDate));
+    .sort((a, b) => byDueThenNo(a, b) || a.startDate.localeCompare(b.startDate));
 
   let html = '<div class="cal-weekdays">' + ['日', '月', '火', '水', '木', '金', '土'].map((d) => `<div>${d}</div>`).join('') + '</div>';
 
@@ -2029,13 +2029,14 @@ function renderCalendar() {
     const we = addDays(ws, 6);
     const segs = items.filter((p) => p.startDate <= we && p.dueDate >= ws);
 
-    // 重ならないように段を割り当てる
-    const laneEnds = [];
+    // 納期が近い順に上から段を割り当てる。日が重なる案件より必ず下に置く
+    // （空いた上の段に詰めると、納期の遅い案件が近い案件の上に来てしまうため）
+    const lanes = [];
     const placed = segs.map((p) => {
       const s = p.startDate < ws ? ws : p.startDate;
       const e = p.dueDate > we ? we : p.dueDate;
-      let lane = laneEnds.findIndex((end) => end < s);
-      if (lane < 0) { lane = laneEnds.length; laneEnds.push(e); } else laneEnds[lane] = e;
+      const lane = lanes.findLastIndex((end) => end >= s) + 1;
+      lanes[lane] = e;
       return { p, lane, col: diffDays(ws, s) + 1, span: diffDays(s, e) + 1, contL: p.startDate < ws, contR: p.dueDate > we };
     });
 
@@ -2063,7 +2064,7 @@ function renderCalendar() {
       </button>`;
     }).join('');
 
-    html += `<div class="cal-week" style="grid-template-rows:26px repeat(${laneEnds.length}, 24px) minmax(10px, 1fr)">${cells}${bars}</div>`;
+    html += `<div class="cal-week" style="grid-template-rows:26px repeat(${lanes.length}, 24px) minmax(10px, 1fr)">${cells}${bars}</div>`;
   }
   $('calendar').innerHTML = html;
 
