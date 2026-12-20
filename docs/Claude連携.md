@@ -135,6 +135,7 @@ python anken.py restore 1120_テスト
 | コマンド | すること |
 |---|---|
 | `projectfiles [--dry-run]` | PC の .prproj を探して、案件の `projectFile` に入れる（一覧に「開く」が出る）。進行メモの .prproj → `E:\<クライアント>` の下の順。手で入れたパスは上書きしない。`company` でも毎回する |
+| `autoedit [--dry-run]` | 自動編集の作業フォルダ（`auto-edit/work`）の版フォルダに確認用の mp4 がある案件に、最初にできた日を `autoEditAt` で入れる（進行メモの頭に「自動編集済み」が出る）。1 度入れた日は変えない。`company` でも毎回する |
 | `deliveries [--dry-run] [--all]` | 提出フォルダの動画を、案件名と合わせて案件の `deliveries` に入れる（進行中と、完了から 60 日以内。`--all` で全部）。`company` でも毎回する |
 
 - 見るフォルダは `.company/.anken/deliveries.json` の `roots`（クライアント → フォルダの一覧、下のフォルダも全部見る）。初めて出たクライアントは `E:\<クライアント>\提出` があれば入る（別の場所に置いているクライアントは手で書く）。`skipDirs` の名前のフォルダ（frameio・サムネイル・test など）は見ない。手で直してよい

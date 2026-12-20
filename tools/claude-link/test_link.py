@@ -2,6 +2,7 @@
   python test_link.py
 一時フォルダに写し・受け箱・.company の jobs を作り、anken.py（Claude 側）と fake-app.cjs（アプリ側＝本物の claude-link.js）を交互に動かす。
 """
+import datetime as dt
 import json
 import os
 os.environ['ANKEN_NO_DRIVE_SYNC'] = '1'  # テストでは本物のドライブにつながない
@@ -74,7 +75,7 @@ def main():
     (company / 'secretary').mkdir(parents=True)
     link.mkdir()
     env = {**os.environ, 'ANKEN_LINK_DIR': str(link), 'ANKEN_COMPANY': str(company), 'PYTHONIOENCODING': 'utf-8',
-           'ANKEN_DELIVERY_ROOT': str(tmp / 'delivery')}
+           'ANKEN_DELIVERY_ROOT': str(tmp / 'delivery'), 'ANKEN_AUTOEDIT_WORK': str(tmp / 'autoedit')}
 
     def claude(*args):
         r = subprocess.run([sys.executable, str(HERE / 'anken.py'), *args], env=env, capture_output=True, text=True, encoding='utf-8')
@@ -470,6 +471,33 @@ def main():
     app({x['id']: {'published': {'by': 'hand', 'youtube': {**yt, 'title': '', 'at': '2026-11-01'}}}})
     publish({'published': {'by': 'auto', 'youtube': yt}})
     check('手で入れた公開日は残し、題だけ埋める', proj(x['id'])['published'] == {'by': 'hand', 'youtube': {**yt, 'at': '2026-11-01'}})
+
+    # 自動編集済み（autoEditAt、0.53.0）
+    was = proj(x['id']).get('status')
+    app({x['id']: {'status': 'active'}})
+    work = tmp / 'autoedit' / 'sample-1'
+    (work / 'v001').mkdir(parents=True)
+    (work / '00_案件メモ.md').write_text(f'- 案件 id: {x["id"]}\n', encoding='utf-8')
+    rc, out = claude('autoedit')
+    check('動画がまだなら自動編集済みにしない', rc == 0 and 'ありません' in out, out)
+    mp4 = work / 'v001' / '確認.mp4'
+    mp4.write_bytes(b'x')
+    os.utime(mp4, (1795600000, 1795600000))
+    day = dt.date.fromtimestamp(1795600000).isoformat()
+    rc, out = claude('autoedit', '--dry-run')
+    app()
+    check('autoedit --dry-run は書かない', rc == 0 and day in out and not proj(x['id']).get('autoEditAt'), out)
+    os.environ['FAKE_APP_VERSION'] = '0.52.0'; app(); del os.environ['FAKE_APP_VERSION']
+    rc, out = claude('autoedit')
+    check('アプリが 0.53.0 より前なら自動編集済みを書かない', rc == 1 and '0.53.0' in out, out)
+    app()
+    memo = proj(x['id']).get('progress')
+    rc, out = claude('autoedit'); app()
+    check('自動編集済みの日が入り、進行メモは変わらない', rc == 0 and proj(x['id']).get('autoEditAt') == day
+          and proj(x['id']).get('progress') == memo, out)
+    mp4.unlink(); claude('autoedit'); app()
+    check('動画を片付けても自動編集済みのまま', proj(x['id']).get('autoEditAt') == day)
+    app({x['id']: {'status': was}})
 
     # 動画の一覧（settings.clientVideos、0.43.0）
     def videos(data, *opt):

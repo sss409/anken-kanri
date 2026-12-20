@@ -17,6 +17,7 @@
   .company  company [--dry-run] / link <jobファイル> <案件>
   提出   deliveries [--dry-run] [--all]（提出フォルダの動画を案件に入れる。company でも毎回する）
   開く   projectfiles [--dry-run]（PC の .prproj を案件に入れて、一覧に「開く」を出す。company でも毎回する）
+  自動編集 autoedit [--dry-run]（自動編集の動画ができた案件に「自動編集済み」の日を入れる。company でも毎回する）
   公開   publish --file <json> [--dry-run]（YouTube・X に公開された動画を案件に入れる。反応分析部の pub_watch.py が使う）
 <案件> は id の先頭 6 文字以上か、案件名・クライアント名の一部。
 書き込む前に、写し・受け箱・書き換える jobs のファイルを <.company>/.anken/backup/<日時>/ に必ずコピーする。
@@ -848,6 +849,88 @@ def cmd_projectfiles(a) -> None:
     save_patches(patches, m, ib)
     save_pfile_state(found)
     print('受け箱に追加しました')
+
+
+# ---------- 自動編集済み（autoEditAt、アプリ 0.53.0 から進行メモの頭に出る） ----------
+# 自動編集の作業フォルダ（auto-edit/work/<フォルダ>）の版フォルダ v001… に確認用の mp4 があれば「済み」。日付は最初の mp4 の日。
+# 案件との結び付けは、1. 00_案件メモ.md の案件 id 2. 同じメモの「- プロジェクト:」の .prproj 名とアプリの projectFile
+#  3. .company の進行.md に書いてある作業フォルダ（1・2 で別の案件に付いた物・2 件以上の進行.md に出る物は使わない）
+# 1 度入れた日付は変えない・消さない（後で mp4 を片付けても「済み」のまま）
+
+AUTOEDIT_APP = (0, 53, 0)
+AUTOEDIT_WORK = Path(os.environ.get('ANKEN_AUTOEDIT_WORK', r'E:\個人フォルダ\auto-edit\work'))
+AUTOEDIT_ID_RE = re.compile(r'案件 ?id[:： ]*([0-9a-f]{8}[0-9a-f-]*)')
+AUTOEDIT_PRPROJ_RE = re.compile(r'^- プロジェクト[:：].*?([^\\/`\n]+\.prproj)', re.M)
+AUTOEDIT_JOB_RE = re.compile(r'auto-edit[\\/]work[\\/]([^\\/\s`、。（）()]+)')
+
+
+def autoedit_day(folder: Path) -> str:
+    """最初の確認用の mp4 ができた日（まだなら空）"""
+    times = [f.stat().st_mtime for d in folder.iterdir() if d.is_dir() and re.fullmatch(r'v\d{3}', d.name) for f in d.glob('*.mp4')]
+    return dt.date.fromtimestamp(min(times)).isoformat() if times else ''
+
+
+def autoedit_owner(folder: Path, ps: list[dict]) -> str:
+    """案件メモから分かる案件の id（分からない・1 件に決まらない時は空）"""
+    memo = folder / '00_案件メモ.md'
+    if not memo.is_file():
+        return ''
+    text = memo.read_text(encoding='utf-8', errors='replace')
+    ids = AUTOEDIT_ID_RE.findall(text)
+    if ids:
+        hit = [p['id'] for p in ps if p['id'].startswith(ids[0])]
+    else:
+        names = {x.lower() for x in AUTOEDIT_PRPROJ_RE.findall(text)[:1]}
+        hit = [p['id'] for p in ps if re.split(r'[\\/]', p.get('projectFile') or '')[-1].strip().lower() in names]
+    return hit[0] if len(hit) == 1 else ''
+
+
+def find_autoedit(ps: list[dict]) -> dict:
+    """{案件id: 自動編集ができた日}"""
+    if not AUTOEDIT_WORK.is_dir():
+        return {}
+    folders = {d.name: d for d in AUTOEDIT_WORK.iterdir() if d.is_dir() and not d.name.startswith('_') and '控え' not in d.name}
+    owner = {n: autoedit_owner(d, ps) for n, d in folders.items()}
+    said: dict[str, set] = {}
+    for job in job_files():
+        text, fm = read_fm(job)
+        for n in AUTOEDIT_JOB_RE.findall(text) if fm.get('anken_id') else []:
+            said.setdefault(n, set()).add(fm['anken_id'])
+    found: dict[str, str] = {}
+    for n, d in folders.items():
+        pid = owner[n] or (next(iter(said[n])) if len(said.get(n, ())) == 1 else '')
+        day = autoedit_day(d) if pid else ''
+        if day:
+            found[pid] = min(day, found.get(pid, day))
+    return found
+
+
+def autoedit_patches(m: dict, ib: dict) -> tuple[list, list[str]]:
+    ps = projects_view(m, ib)
+    found = find_autoedit(ps)
+    patches, report = [], []
+    for p in ps:
+        if p.get('status') == 'done' or p.get('autoEditAt') or p['id'] not in found:
+            continue
+        patches.append(make_update(m, ib, p['id'], {'autoEditAt': found[p['id']]}, '自動編集の作業フォルダから'))
+        report.append(f'→ 「{p.get("title")}」: 自動編集済み {found[p["id"]]}')
+    return patches, report
+
+
+def cmd_autoedit(a) -> None:
+    m, ib = load_mirror(), load_inbox()
+    patches, report = autoedit_patches(m, ib)
+    print('\n'.join(report) or '新しく自動編集済みになった案件はありません')
+    if not patches:
+        return
+    if a.dry_run:
+        print('（--dry-run なので書いていません）')
+        return
+    if app_version(m) < AUTOEDIT_APP:
+        raise Stop(f'自動編集済みはアプリ v{".".join(map(str, AUTOEDIT_APP))} 以降が取り込みます。アプリを開いて同期してから使ってください')
+    save_patches(patches, m, ib)
+    print('受け箱に追加しました')
+
 
 # ---------- 日付・月 ----------
 
@@ -2446,6 +2529,15 @@ def cmd_company(a) -> None:
         pf_patches = []
     patches += pf_patches
     report += pf_report
+    # 自動編集済み（アプリ 0.53.0 から進行メモの頭に出る）
+    try:
+        ae_patches, ae_report = autoedit_patches(m, {**ib, 'patches': (ib.get('patches') or []) + patches})
+    except Exception as e:
+        ae_patches, ae_report = [], [f'⚠ 自動編集の作業フォルダを見られなかった: {e}']
+    if ae_patches and app_version(m) < AUTOEDIT_APP:
+        ae_patches, ae_report = [], []
+    patches += ae_patches
+    report += ae_report
     if a.dry_run:
         print('\n'.join(report) or 'そろえる所はありません')
         print('\n（--dry-run なので書いていません）')
@@ -2886,6 +2978,8 @@ def main() -> int:
     s.add_argument('--file', required=True, help='{クライアント: [{id, url, title, at, sec?, thumb?}]} の JSON'); s.add_argument('--dry-run', action='store_true')
     s = sub.add_parser('projectfiles', help='PC の .prproj を案件のプロジェクトファイルに入れる（一覧に「開く」が出る）')
     s.add_argument('--dry-run', action='store_true')
+    s = sub.add_parser('autoedit', help='自動編集の動画ができた案件に「自動編集済み」の日を入れる（進行メモの頭に出る）')
+    s.add_argument('--dry-run', action='store_true')
     s = sub.add_parser('link', help='jobs のファイルに案件を結び付ける'); s.add_argument('job'); s.add_argument('query')
     s = sub.add_parser('work', help='作業枠（start [種類] で始める・break で休憩・resume で戻る・end で終える・edit で中身を後から・list で合計）')
     s.add_argument('action', choices=['start', 'break', 'resume', 'end', 'edit', 'list'])
@@ -2905,7 +2999,7 @@ def main() -> int:
          'billing': cmd_billing, 'bill': cmd_bill, 'director': cmd_director, 'calendar': cmd_calendar, 'clients': cmd_clients,
          'price': cmd_price, 'extra-item': cmd_extra_item, 'editor': cmd_editor, 'setting': cmd_setting, 'invoice': cmd_invoice,
          'export': cmd_export, 'import': cmd_import,
-         'company': cmd_company, 'daily': cmd_daily, 'sync': cmd_sync, 'deliveries': cmd_deliveries, 'projectfiles': cmd_projectfiles, 'publish': cmd_publish, 'videos': cmd_videos, 'link': cmd_link, 'work': cmd_work}[a.cmd](a)
+         'company': cmd_company, 'daily': cmd_daily, 'sync': cmd_sync, 'deliveries': cmd_deliveries, 'projectfiles': cmd_projectfiles, 'autoedit': cmd_autoedit, 'publish': cmd_publish, 'videos': cmd_videos, 'link': cmd_link, 'work': cmd_work}[a.cmd](a)
         sync_after_write()
     except Stop as e:
         print(f'止めました: {e}', file=sys.stderr)

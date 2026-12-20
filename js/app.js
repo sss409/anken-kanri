@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.52.0';
+const APP_VERSION = '0.53.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1244,6 +1244,7 @@ function projectCard(p) {
         <span class="client-chip">${esc(p.client)}</span>
         <span class="kind-tag ${p.kind}">${KIND_LABEL[p.kind]}</span>
         ${stageTag(p)}
+        ${autoEditTag(p)}
       </div>
       <div class="title" title="${esc(p.title)}">${esc(p.title) || '<span class="muted">（案件名なし）</span>'}</div>
       <div class="pc-btns">
@@ -1316,7 +1317,7 @@ function detailHtml(p) {
       </div>
       ${path ? `<div class="pd-file"><button type="button" class="pfile-btn pd-open" data-open-file="${esc(path)}">${canOpenLocal() ? '▶ 開く' : 'パスをコピー'}</button><span class="pd-file-name" title="${esc(path)}">${esc(fileNameOf(path))}<small class="muted">${esc(folderOf(path))}</small></span></div>` : ''}
       <div class="pd-cols"><div class="pd-col">
-      ${sec('進行メモ', p.progress ? text(p.progress) + (p.changedBy && p.changedBy !== 'アプリ' ? `<div class="muted pd-by">${esc(p.changedBy)}が更新</div>` : '') : '')}
+      ${sec('進行メモ', autoEditTag(p) + (p.progress ? text(p.progress) + (p.changedBy && p.changedBy !== 'アプリ' ? `<div class="muted pd-by">${esc(p.changedBy)}が更新</div>` : '') : ''))}
       <section class="pd-sec"><h3>日付・お金</h3><dl class="pd-grid">
         ${item('着手日', shortDate(p.startDate))}
         ${item('納期', shortDate(p.dueDate))}
@@ -1439,11 +1440,18 @@ function stageTag(p) {
   return `<span class="stage-tag ${p.stage}">${STAGE_LABEL[p.stage]}${at ? ` ${shortDate(at)}` : ''}</span>`;
 }
 
-// 進行メモ（Claude の秘書が書いたものは、押さえたときにそう出す）
+// 自動編集が済んだか（autoEditAt は anken.py が入れる、最初の確認用の動画ができた日）。カット済みでまだの時だけ「まだ」を出す
+function autoEditTag(p) {
+  if (p.autoEditAt) return `<span class="auto-edit-tag done" title="自動編集で最初の確認用の動画ができた日">自動編集済み ${shortDate(p.autoEditAt)}</span>`;
+  return p.stage === 'cut' ? '<span class="auto-edit-tag" title="カット済み。自動編集の動画はまだできていない">自動編集 まだ</span>' : '';
+}
+
+// 進行メモ（Claude の秘書が書いたものは、押さえたときにそう出す）。頭に自動編集が済んだかを付ける
 function progressTag(p) {
-  if (!p.progress) return '';
+  const auto = autoEditTag(p);
+  if (!p.progress) return auto;
   const by = p.changedBy && p.changedBy !== 'アプリ' ? `（${p.changedBy}が更新）` : '';
-  return `<span class="progress-tag" title="${esc(p.progress + by)}">${esc(p.progress)}</span>`;
+  return `${auto}<span class="progress-tag" title="${esc(p.progress + by)}">${esc(p.progress)}</span>`;
 }
 
 // 一つ前の段階（修正中→初稿提出→カット済み→作業中。押していない段階は飛ばす）
