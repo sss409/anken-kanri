@@ -311,7 +311,7 @@
     <!-- 案件の追加・編集（「＋ 案件を追加」「編集」で開く全面の画面） -->
     <form class="project-form" id="project-form" autocomplete="off" novalidate>
       <div class="page-bar">
-        <button type="button" class="ghost" id="btn-sheet-close">← 戻る</button>
+        <button type="button" class="btn-back" id="btn-sheet-close">← 戻る</button>
         <h2 id="form-title">案件を追加</h2>
       </div>
 
@@ -469,7 +469,7 @@
   <div class="toast update-bar" id="update-bar" hidden>
     <span id="update-msg"></span>
     <button id="update-reload">読み直す</button>
-    <button id="update-later" aria-label="閉じる">✕</button>
+    <button id="update-later">✕ 閉じる</button>
   </div>
 
   <div class="toast" id="toast" hidden>
@@ -480,7 +480,7 @@
   <!-- 請求書（請求タブの「請求書を作成」から開く。PDF はこの用紙を画像にして作る） -->
   <section class="invoice-view" id="invoice-view" aria-label="請求書">
     <div class="iv-bar no-print">
-      <button class="ghost" id="iv-close">← 戻る</button>
+      <button class="btn-back" id="iv-close">← 戻る</button>
       <h2><span class="invoice-kind" id="invoice-kind"></span><span id="invoice-title"></span></h2>
       <div class="iv-actions">
         <button class="primary" id="iv-pdf" title="PDF ファイルにしてこの端末に保存（印刷画面は出ません）">PDFで保存</button>
@@ -643,7 +643,7 @@
   <!-- 設定（ヘッダーの歯車から開く全面の画面。入れたらその場で保存） -->
   <section class="page-view" id="settings-view" aria-label="設定">
     <div class="page-bar">
-      <button class="ghost" id="settings-close">← 戻る</button>
+      <button class="btn-back" id="settings-close">← 戻る</button>
       <h2>設定</h2>
     </div>
     <div class="page-body">
@@ -664,6 +664,10 @@
             <button data-width-pref="wide">広い</button>
             <button data-width-pref="narrow">まん中</button>
           </div>
+        </div>
+        <div class="set-row">
+          <div class="set-text">表示するタブ<small>押すと、出す・隠すが切り替わります（✓ が付いたタブだけ出ます。この端末だけ）。隠しても中のデータは消えません</small></div>
+          <div class="tab-picks" id="tab-picks"></div>
         </div>
         <div class="set-row">
           <div class="set-text">プライベート表示<small>画面共有の時などに、クライアントの名前と金額を「●●●」「¥•••」で隠します（データはそのまま。この端末だけ）。ヘッダーの目のボタンでも切り替えられます</small></div>
@@ -758,7 +762,7 @@
   <!-- 請求書のファイル名（請求タブの一番上のボタンから開く。入れたらその場で保存） -->
   <section class="page-view" id="rules-view" aria-label="請求書のファイル名">
     <div class="page-bar">
-      <button class="ghost" id="rules-close">← 戻る</button>
+      <button class="btn-back" id="rules-close">← 戻る</button>
       <h2>請求書のファイル名</h2>
     </div>
     <div class="page-body">
@@ -797,7 +801,7 @@
   <dialog class="info-dialog" id="data-info" aria-labelledby="data-info-title">
     <div class="info-head">
       <h2 id="data-info-title">データの扱いについて</h2>
-      <button class="ghost icon-btn" id="data-info-close" aria-label="閉じる">✕</button>
+      <button class="btn-close" id="data-info-close">✕ 閉じる</button>
     </div>
     <div class="info-body">
       <section>
@@ -861,7 +865,7 @@
         <h2 id="request-view-title">依頼メッセージ</h2>
         <div class="muted request-view-sub" id="request-view-sub"></div>
       </div>
-      <button class="ghost icon-btn" id="request-view-close" aria-label="閉じる">✕</button>
+      <button class="btn-close" id="request-view-close">✕ 閉じる</button>
     </div>
     <div class="info-body">
       <div class="request-text" id="request-view-text"></div>
@@ -876,7 +880,7 @@
   <dialog class="info-dialog" id="client-setup" aria-labelledby="cs-title">
     <div class="info-head">
       <div class="cs-title-row"><span id="cs-icon"></span><h2 id="cs-title"></h2></div>
-      <button class="ghost icon-btn" id="client-setup-close" aria-label="閉じる">✕</button>
+      <button class="btn-close" id="client-setup-close">✕ 閉じる</button>
     </div>
     <div class="info-body" id="cs-body"></div>
   </dialog>
@@ -885,7 +889,7 @@
   <dialog class="project-detail" id="project-detail" aria-labelledby="project-detail-title">
     <div class="pd-head">
       <div class="pd-head-main" id="project-detail-head"></div>
-      <button class="ghost icon-btn" id="project-detail-close" aria-label="閉じる">✕</button>
+      <button class="btn-close" id="project-detail-close">✕ 閉じる</button>
     </div>
     <div class="pd-foot" id="project-detail-foot"></div>
     <div class="pd-body" id="project-detail-body"></div>

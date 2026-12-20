@@ -341,7 +341,7 @@ function renderWork() {
         <div class="work-min">${minText(workMinutes(r))}</div>
         <select class="work-in-project" aria-label="案件"${r.isBreak ? ' disabled' : ''}>${workProjectOptions(r.projectId)}</select>
         <input class="work-in-memo" value="${esc(memo)}" maxlength="120" placeholder="一言メモ" aria-label="一言メモ">
-        <button class="ghost work-del" aria-label="消す" title="消す">×</button>
+        <button class="btn-remove work-del" aria-label="この記録を消す">消す</button>
       </div>`;
     }).join('') : '<div class="empty">この日の記録はありません</div>';
   } else {
@@ -391,7 +391,7 @@ function renderWorkKindList() {
   $('work-kind-list').innerHTML = list.map((n, i) => `
     <span class="editor-pill">${esc(n)}
       ${i > 0 ? `<button type="button" data-kind-up="${i}" aria-label="${esc(n)}を前へ" title="前へ">‹</button>` : ''}
-      <button type="button" data-kind-remove="${i}" aria-label="${esc(n)}を外す" title="外す（記録はそのまま）">✕</button>
+      <button type="button" data-kind-remove="${i}" aria-label="${esc(n)}を外す" title="外す（記録はそのまま）">外す</button>
     </span>`).join('');
 }
 

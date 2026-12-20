@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.51.0';
+const APP_VERSION = '0.52.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -512,6 +512,37 @@ async function copyPath(path, what = 'パス') {
 
 // ---------- タブ ----------
 
+// 出すタブは設定の「表示するタブ」で選ぶ（この端末だけ）。隠したタブの名前を覚えるので、あとから増えたタブは出る
+function hiddenTabs() {
+  try { return new Set(JSON.parse(prefGet('hiddenTabs', '[]')) || []); } catch { return new Set(); }
+}
+// この端末で使えるタブ（「配信」は PC だけ）
+const usableTabs = () => [...$('tabs').querySelectorAll('button')].filter((b) => !b.hidden);
+const shownTabs = () => { const off = hiddenTabs(); return usableTabs().map((b) => b.dataset.tab).filter((t) => !off.has(t)); };
+
+function applyTabs() {
+  let off = hiddenTabs();
+  const usable = usableTabs();
+  if (usable.every((b) => off.has(b.dataset.tab))) off = new Set(); // 1 つも残らない時は全部出す
+  for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('tab-off', off.has(b.dataset.tab));
+  $('tab-picks').innerHTML = usable.map((b) => {
+    const on = !off.has(b.dataset.tab);
+    const name = (b.querySelector('.label-long') ?? b).textContent;
+    return `<button type="button" class="tab-pick" data-tab-pick="${b.dataset.tab}" aria-pressed="${on}">${on ? '✓ ' : ''}${esc(name)}</button>`;
+  }).join('');
+}
+
+function toggleTabPick(tab) {
+  const off = hiddenTabs();
+  if (off.has(tab)) off.delete(tab);
+  else if (shownTabs().length <= 1) { showToast('タブは 1 つ以上出しておいてください', null); return; }
+  else off.add(tab);
+  prefSet('hiddenTabs', JSON.stringify([...off]));
+  applyTabs();
+  $('tab-picks').querySelector(`[data-tab-pick="${tab}"]`)?.focus();
+  if (off.has(state.tab)) setTab(shownTabs()[0]); // 開いているタブを隠したら、出ている最初のタブへ
+}
+
 function setTab(tab) {
   state.tab = tab;
   prefSet('tab', tab);
@@ -689,7 +720,7 @@ function renderExtras() {
       <input data-extra-key="name" value="${esc(x.name)}" placeholder="名前" aria-label="追加料金の名前">
       <span class="yen-input"><input data-extra-key="price" type="number" min="0" step="100" inputmode="numeric" value="${x.price ?? ''}" placeholder="単価" aria-label="単価"></span>
       <span class="qty-input"><input data-extra-key="qty" type="number" min="1" step="1" inputmode="numeric" value="${x.qty ?? 1}" aria-label="回数"></span>
-      <button type="button" class="ghost icon-btn extra-remove" data-extra-remove aria-label="この追加料金を消す" title="消す">✕</button>
+      <button type="button" class="btn-remove" data-extra-remove aria-label="この追加料金を消す">消す</button>
     </div>`).join('');
   const items = extraItems();
   $('f-extra-presets').innerHTML = items.map((it, i) =>
@@ -746,7 +777,7 @@ function renderOutsources() {
       <input data-out-key="work" list="outsource-work-options" value="${esc(x.work)}" placeholder="業務（例：サムネイル）" aria-label="外注した業務">
       <input data-out-key="to" list="outsource-to-options" value="${esc(x.to)}" placeholder="外注先" aria-label="外注先">
       <span class="yen-input"><input data-out-key="amount" type="number" min="0" step="100" inputmode="numeric" value="${x.amount ?? ''}" placeholder="金額" aria-label="金額"></span>
-      <button type="button" class="ghost icon-btn extra-remove" data-out-remove aria-label="この外注を消す" title="消す">✕</button>
+      <button type="button" class="btn-remove" data-out-remove aria-label="この外注を消す">消す</button>
     </div>`).join('');
   const past = pastOutsources();
   $('f-outsource-presets').innerHTML = past.slice(0, 8).map((x, i) =>
@@ -1135,17 +1166,19 @@ function renderClientOptions() {
 
 function dueBadge(p) {
   const left = diffDays(todayStr(), p.dueDate);
-  if (left < 0) return { cls: 'overdue', text: `${-left}日超過` };
-  if (left === 0) return { cls: 'soon', text: '今日' };
-  if (left <= 2) return { cls: 'soon', text: `あと${left}日` };
-  return { cls: '', text: `あと${left}日` };
+  if (left < 0) return { cls: 'overdue', html: `<em>${-left}</em>日超過` };
+  if (left === 0) return { cls: 'soon', html: '<em>今日</em>' };
+  return { cls: left <= 2 ? 'soon' : '', html: `あと<em>${left}</em>日` };
+}
+
+// 納期までの日数（大きく）と日付（小さく）。どの画面でも、行の左端にこの形で置く
+function dueHtml(p, cls = 'due') {
+  if (p.status === 'done') return `<span class="${cls} done"><b>完了</b><small>${p.completedAt ? shortDate(p.completedAt.slice(0, 10)) : '—'}</small></span>`;
+  const badge = dueBadge(p);
+  return `<span class="${cls} ${badge.cls}"><b>${badge.html}</b><small>${shortDate(p.dueDate)}</small></span>`;
 }
 
 function projectRow(p, { mode }) {
-  const badge = mode === 'active' ? dueBadge(p) : null;
-  const left = mode === 'active'
-    ? `<div class="due ${badge.cls}">${shortDate(p.dueDate)}<small>${badge.text}</small></div>`
-    : `<div class="due done">${p.completedAt ? shortDate(p.completedAt) : '—'}<small>完了</small></div>`;
   const stageBtn = (stage, label, tip) =>
     `<button class="stage-btn ${stage} ${p.stage === stage ? 'on' : ''}" data-stage="${stage}" data-id="${p.id}"
       title="${p.stage === stage ? 'もう一度押すと一つ前に戻す' : tip}">${label}</button>`;
@@ -1159,7 +1192,7 @@ function projectRow(p, { mode }) {
     : `<button class="ghost small" data-undone="${p.id}" title="進行中に戻す">戻す</button>`;
   return `
     <div class="project-row ${state.editingId === p.id ? 'is-editing' : ''}" data-detail="${p.id}" style="${clientStyle(p.client)}">
-      ${left}
+      ${dueHtml(p)}
       <div class="main with-icon">
         ${clientIconHtml(p.client, 'row') || `<span class="client-icon row noimg" title="クライアントタブの「設定」で YouTube・X・Twitch のリンクを入れるとアイコンが出ます">${esc([...p.client][0] ?? '')}</span>`}
         <div class="main-text">
@@ -1198,14 +1231,13 @@ function projectRow(p, { mode }) {
 
 // 簡略表示（0.27.0）：カードを横に並べ、納期・クライアント・案件名・金額と進み具合のボタンだけ出す
 function projectCard(p) {
-  const badge = dueBadge(p);
   const stageBtn = (stage, label, tip) =>
     `<button class="stage-btn ${stage} ${p.stage === stage ? 'on' : ''}" data-stage="${stage}" data-id="${p.id}"
       title="${p.stage === stage ? 'もう一度押すと一つ前に戻す' : tip}">${label}</button>`;
   return `
     <div class="project-card ${state.editingId === p.id ? 'is-editing' : ''}" data-detail="${p.id}" style="${clientStyle(p.client)}">
       <div class="pc-head">
-        <span class="due ${badge.cls}">${shortDate(p.dueDate)}<small>${badge.text}</small></span>
+        ${dueHtml(p)}
         <span class="pc-head-right">${projectFileTag(p)}<b class="pc-amount">${yen(amountOf(p))}</b></span>
       </div>
       <div class="tags">
@@ -1276,9 +1308,9 @@ function detailHtml(p) {
     body: `
       <div class="pd-top">
         <div class="pd-due ${active ? dueBadge(p).cls : 'done'}">
-          <small>${active ? '納期' : '完了'}</small>
-          <b>${active ? shortDate(p.dueDate) : (p.completedAt ? shortDate(p.completedAt.slice(0, 10)) : '—')}</b>
-          ${active ? `<small>${dueBadge(p).text}</small>` : ''}
+          <small>${active ? '納期まで' : '完了'}</small>
+          <b>${active ? dueBadge(p).html : (p.completedAt ? shortDate(p.completedAt.slice(0, 10)) : '—')}</b>
+          ${active ? `<small>納期 ${shortDate(p.dueDate)}</small>` : ''}
         </div>
         <div class="pd-amount"><small>請求額</small><b>${yen(amountOf(p))}</b><small>${priceFormula(p)}${extrasOf(p).length ? ` ＋ 追加 ${yen(extrasAmountOf(p))}` : ''}</small></div>
       </div>
@@ -1866,9 +1898,8 @@ function assignmentHtml() {
       <section class="card assign-card">
         <header><span class="editor-name ${n ? '' : 'self'}">${esc(editorLabel(n))}</span><span class="muted">${list.length}件</span></header>
         <ul>${list.map((p) => {
-          const badge = dueBadge(p);
           return `<li><button class="assign-item" data-edit="${p.id}" style="${clientStyle(p.client)}">
-            <span class="due ${badge.cls}">${shortDate(p.dueDate)}<small>${badge.text}</small></span>
+            ${dueHtml(p)}
             <span class="assign-main"><span class="client-chip">${esc(p.client)}</span> ${esc(p.title) || '<span class="muted">（案件名なし）</span>'}${stageTag(p)}${progressTag(p)}</span>
             ${feeOf(p) ? `<span class="num muted">委託 ${yen(feeOf(p))}</span>` : ''}
           </button></li>`;
@@ -2092,7 +2123,7 @@ function renderMonthCalendar() {
     ? `<h3 class="section-title">${monthLabel(state.calMonth)}の案件（納期順）</h3>` + inMonth.map((p) => {
       const overdue = p.status === 'active' && p.dueDate < today;
       return `<button class="agenda-item ${p.status === 'done' ? 'done' : ''} ${overdue ? 'overdue' : ''}" data-edit="${p.id}" style="${clientStyle(p.client)}">
-        <span class="agenda-due">${shortDate(p.dueDate)}<small>納期</small></span>
+        ${dueHtml(p)}
         <span class="kind-mark ${p.kind}">${p.kind === 'short' ? 'S' : 'L'}</span>
         <span class="agenda-main"><span class="client-chip">${esc(p.client)}</span> ${esc(p.title)}<small>${shortDate(p.startDate)} 着手</small>${p.status === 'active' ? stageTag(p) : ''}${editorTag(p)}</span>
       </button>`;
@@ -2229,8 +2260,8 @@ function renderPriceList() {
           <button type="button" class="small" data-client-setup="${esc(name)}">名前で探す・アイコンを選ぶ</button></div>
           ${billingRuleHtml(name)}
         </div>
-        <button type="button" class="ghost icon-btn pr-clear" data-price-clear ${hasAny ? '' : 'disabled'}
-          title="このクライアントの単価の設定を消す（案件は消えません）" aria-label="${esc(name)}の単価の設定を消す">✕</button>
+        <button type="button" class="btn-remove pr-clear" data-price-clear ${hasAny ? '' : 'disabled'}
+          title="このクライアントの単価の設定を消す（案件は消えません）" aria-label="${esc(name)}の単価の設定を消す">消す</button>
       </div>`;
   }).join('') : '<p class="empty">まだクライアントがありません。下の欄から追加してください。</p>';
 }
@@ -2369,7 +2400,7 @@ function renderExtraItems() {
     <div class="extra-item" data-extra-item="${i}">
       <input data-item-key="name" value="${esc(it.name)}" aria-label="名前">
       <span class="yen-input"><input data-item-key="price" type="number" min="0" step="100" inputmode="numeric" value="${it.price ?? ''}" aria-label="単価"></span>
-      <button type="button" class="ghost icon-btn pr-clear" data-item-remove aria-label="「${esc(it.name)}」を消す" title="消す（案件に入れた追加料金はそのまま残ります）">✕</button>
+      <button type="button" class="btn-remove pr-clear" data-item-remove aria-label="「${esc(it.name)}」を消す" title="消す（案件に入れた追加料金はそのまま残ります）">消す</button>
     </div>`).join('') : '<p class="muted small-empty">まだありません。下の欄から追加してください。</p>';
 }
 
@@ -2418,7 +2449,7 @@ const settingsOpen = () => pageOpen('settings-view');
 function renderEditorList() {
   const list = registeredEditors();
   $('editor-list').innerHTML = list.length
-    ? list.map((n, i) => `<span class="editor-pill">${esc(n)}<button type="button" data-editor-remove="${i}" aria-label="${esc(n)}を外す" title="外す（案件に入っている担当はそのまま）">✕</button></span>`).join('')
+    ? list.map((n, i) => `<span class="editor-pill">${esc(n)}<button type="button" data-editor-remove="${i}" aria-label="${esc(n)}を外す" title="外す（案件に入っている担当はそのまま）">外す</button></span>`).join('')
     : '<span class="muted small-empty">まだ登録していません</span>';
 }
 
@@ -2788,6 +2819,10 @@ function bindGlobal() {
     prefSet('theme', document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
     applyTheme();
   });
+  $('tab-picks').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tab-pick]');
+    if (b) toggleTabPick(b.dataset.tabPick);
+  });
   $('width-seg').addEventListener('click', (e) => {
     const b = e.target.closest('[data-width-pref]');
     if (b) { prefSet('viewWidth', b.dataset.widthPref); applyWidth(); }
@@ -2891,7 +2926,9 @@ async function init() {
   state.quotes = new Map((await loadQuotes()).map((r) => [r.id, r]));
   applyPrivate(prefGet('private', '0') === '1'); // 描く前に見張りを始める（名前・金額が一瞬も出ないように）
   const tab = prefGet('tab', 'list');
-  setTab(['list', 'work', ...(canOpenLocal() ? ['archive'] : []), 'clients', 'calendar', 'billing', 'quotes', 'done', 'prices', 'director'].includes(tab) ? tab : 'list');
+  applyTabs();
+  const tabs = shownTabs();
+  setTab(tabs.includes(tab) ? tab : tabs[0] ?? 'list');
   loadLinkState();
   Link.onChange = () => { if (settingsOpen()) renderLink(); };
   bindPeers();

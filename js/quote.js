@@ -161,7 +161,7 @@ function renderQuoteItems() {
         <input data-qk="name" value="${esc(it.name ?? '')}" placeholder="品名・作業内容" aria-label="品名・作業内容">
         <span class="yen-input"><input data-qk="price" type="number" min="0" step="100" inputmode="numeric" value="${it.price ?? ''}" placeholder="単価" aria-label="単価"></span>
         <span class="qty-input qt-qty" data-unit="${esc(rowUnit(it))}"><input data-qk="qty" type="number" min="0" step="1" inputmode="numeric" value="${it.qty ?? 1}" aria-label="数量"></span>
-        <button type="button" class="ghost icon-btn extra-remove" data-qi-remove aria-label="この行を消す" title="消す">✕</button>
+        <button type="button" class="btn-remove" data-qi-remove aria-label="この行を消す">消す</button>
       </div>`).join('')
     : '<p class="iv-hint">下のボタンで行を足してください。</p>';
 }
@@ -194,7 +194,7 @@ function renderQuoteItemEditor() {
       <input data-qdef-key="name" value="${esc(it.name)}" aria-label="項目の名前">
       <span class="yen-input"><input data-qdef-key="price" type="number" min="0" step="100" inputmode="numeric" value="${it.price ?? ''}" placeholder="単価" aria-label="単価"></span>
       <select data-qdef-key="unit" aria-label="単位">${unitOptions(it.unit)}</select>
-      <button type="button" class="ghost icon-btn" data-qdef-remove aria-label="「${esc(it.name)}」を消す" title="消す（見積書に入れた行はそのまま残ります）">✕</button>
+      <button type="button" class="btn-remove" data-qdef-remove aria-label="「${esc(it.name)}」を消す" title="消す（見積書に入れた行はそのまま残ります）">消す</button>
     </div>`).join('') : '<p class="iv-hint">まだありません。下の欄から登録してください。</p>';
   $('qt-item-add-unit').innerHTML = unitOptions($('qt-item-add-unit').value || '式');
 }

@@ -620,7 +620,7 @@ const Archive = (() => {
     const box = $('ar-player');
     box.innerHTML = `<div class="ar-player-head"><b class="ar-name">${esc(v.title)}</b>
       <a href="${esc(v.url)}" target="_blank" rel="noopener">${v.platform === 'twitch' ? 'Twitch' : 'YouTube'} で見る</a>
-      <button type="button" class="ghost small" data-ar="stop" aria-label="プレビューを閉じる">✕</button></div>
+      <button type="button" class="btn-close" data-ar="stop" aria-label="プレビューを閉じる">✕ 閉じる</button></div>
       <iframe src="${esc(C.embedUrl(v, at, location.hostname))}" title="プレビュー" referrerpolicy="strict-origin-when-cross-origin"
         allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
     box.hidden = false;

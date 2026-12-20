@@ -75,17 +75,17 @@ function tlBar(p, { start, days, end }) {
   return `<span class="tl-bar" style="left:${left}%;width:${width}%"></span>`;
 }
 
-// 案件名と納期の欄は左右に貼り付き、線だけが横に動く。線が画面の外にある時は、その欄の脇に日付を出す
+// 納期までの日数と案件名の欄は左に貼り付き、線だけが横に動く。線が画面の外にある時は、その欄の脇に日付を出す
 function tlRow(p, range) {
   const done = p.status === 'done';
-  const badge = done ? { cls: '', text: '完了' } : dueBadge(p);
-  const cls = `tl-row ${done ? 'done' : ''} ${badge.cls}`;
+  const cls = `tl-row ${done ? 'done' : dueBadge(p).cls}`;
   const from = diffDays(range.start, p.startDate);
   const to = Math.max(from, diffDays(range.start, p.dueDate)) + 1;
   return `<button class="${cls}" data-edit="${p.id}" data-from="${from}" data-to="${to}" title="${esc(calTip(p))}" style="${clientStyle(p.client)}">
+    ${dueHtml(p, 'tl-due')}
     <span class="tl-name"><span class="kind-mark ${p.kind}">${p.kind === 'short' ? 'S' : 'L'}</span><span class="client-chip">${esc(p.client)}</span><span class="tl-title">${esc(p.title || '（案件名なし）')}</span><span class="tl-off left">◂ ${shortDate(p.dueDate)}</span></span>
     <span class="tl-track">${tlBar(p, range)}</span>
-    <span class="tl-due"><b>${badge.text}</b><small>${shortDate(p.dueDate)}</small><span class="tl-off right">${shortDate(p.startDate)} 着手 ▸</span></span>
+    <span class="tl-end"><span class="tl-off right">${shortDate(p.startDate)} 着手 ▸</span></span>
   </button>`;
 }
 
@@ -109,7 +109,7 @@ function renderTimeline() {
   const left = timeline.left ?? -Math.max(1, Math.floor(shown / 10)); // 最初は今日の少し前から
   const top = box.scrollTop;
   const range = tlRange(items);
-  box.innerHTML = `<div class="tl-head"><span class="tl-name">納期が近い順</span><span class="tl-track"></span><span class="tl-due">納期</span></div>
+  box.innerHTML = `<div class="tl-head"><span class="tl-due">納期まで</span><span class="tl-name">案件（納期が近い順）</span><span class="tl-track"></span></div>
     <div class="tl-body"><div class="tl-grid"><span class="tl-track"></span></div>${items.map((p) => tlRow(p, range)).join('')}</div>`;
   // 1 日の幅は、並べた後の本当の幅で決める（縦のスクロールバーの分を除くため）
   box.style.setProperty('--tl-view', `${box.clientWidth}px`);
@@ -207,7 +207,13 @@ function bindTimeline() {
     tlSync();
   }, { passive: true });
   box.addEventListener('wheel', (e) => {
-    if (!e.ctrlKey) return;
+    if (!e.ctrlKey) {
+      // 日数・案件名の上では縦（ブラウザ任せ）、線と日付の上では横に動かす。横に回した分（タッチパッド・Shift）もブラウザ任せ
+      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY) || e.target.closest('.tl-due, .tl-name')) return;
+      e.preventDefault();
+      box.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? box.clientWidth : 1);
+      return;
+    }
     e.preventDefault(); // ページ全体の拡大にしない
     timeline.wheel += e.deltaY;
     if (Math.abs(timeline.wheel) < 60) return;
