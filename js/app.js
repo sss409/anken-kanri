@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.49.1';
+const APP_VERSION = '0.50.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -2007,9 +2007,26 @@ async function copyBilling() {
 
 // ---------- カレンダー ----------
 
+// 線・棒にマウスを乗せた時の説明（時間線と月のカレンダーで共通）
+const calTip = (p) => `${p.client} / ${p.title || '（案件名なし）'}\n${KIND_LABEL[p.kind]} ${yen(amountOf(p))}\n${shortDate(p.startDate)} 〜 ${shortDate(p.dueDate)}`
+  + (isDirector() && p.editor ? `\n担当 ${p.editor}` : '');
+
+// 「時間線」（timeline.js）と「月」を切り替える
 function renderCalendar() {
-  $('cal-label').textContent = monthLabel(state.calMonth);
+  const line = isTimeline();
+  $('view-calendar').classList.toggle('timeline-mode', line);
+  for (const b of $('cal-mode').querySelectorAll('button')) {
+    b.classList.toggle('active', (b.dataset.calMode === 'timeline') === line);
+    b.setAttribute('aria-pressed', (b.dataset.calMode === 'timeline') === line);
+  }
   $('cal-show-done').checked = state.showDoneOnCal;
+  $('cal-today').textContent = line ? '今日' : '今月';
+  for (const b of document.querySelectorAll('[data-cal-shift]')) b.setAttribute('aria-label', `${b.dataset.calShift < 0 ? '前' : '次'}の${line ? '期間' : '月'}`);
+  if (line) renderTimeline(); else renderMonthCalendar();
+}
+
+function renderMonthCalendar() {
+  $('cal-label').textContent = monthLabel(state.calMonth);
 
   const first = parseDate(`${state.calMonth}-01`);
   const gridStart = addDays(fmtDate(first), -first.getDay()); // 日曜はじまり
@@ -2054,9 +2071,7 @@ function renderCalendar() {
     const bars = placed.map(({ p, lane, col, span, contL, contR }) => {
       const overdue = p.status === 'active' && p.dueDate < today;
       const cls = ['cal-bar', p.status === 'done' ? 'done' : '', overdue ? 'overdue' : '', contL ? 'cont-l' : '', contR ? 'cont-r' : ''].join(' ');
-      const tip = `${p.client} / ${p.title || '（案件名なし）'}\n${KIND_LABEL[p.kind]} ${yen(amountOf(p))}\n${shortDate(p.startDate)} 〜 ${shortDate(p.dueDate)}`
-        + (isDirector() && p.editor ? `\n担当 ${p.editor}` : '');
-      return `<button class="${cls}" data-edit="${p.id}" title="${esc(tip)}"
+      return `<button class="${cls}" data-edit="${p.id}" title="${esc(calTip(p))}"
         style="grid-row:${lane + 2};grid-column:${col} / span ${span};${clientStyle(p.client)}">
         <span class="kind-mark ${p.kind}">${p.kind === 'short' ? 'S' : 'L'}</span>
         <span class="bar-text">${esc(p.client)}${p.title ? ` ${esc(p.title)}` : ''}</span>
@@ -2659,10 +2674,12 @@ function bindGlobal() {
     else if (t.dataset.edit) startEdit(t.dataset.edit);
   });
   document.querySelectorAll('[data-cal-shift]').forEach((b) => b.addEventListener('click', () => {
+    if (isTimeline()) { tlMove(Number(b.dataset.calShift)); return; }
     state.calMonth = shiftMonth(state.calMonth, Number(b.dataset.calShift));
     renderCalendar();
   }));
-  $('cal-today').addEventListener('click', () => { state.calMonth = monthOf(todayStr()); renderCalendar(); });
+  $('cal-today').addEventListener('click', () => { state.calMonth = monthOf(todayStr()); timeline.shift = 0; renderCalendar(); });
+  bindTimeline();
   $('cal-show-done').addEventListener('change', (e) => {
     state.showDoneOnCal = e.target.checked;
     prefSet('calShowDone', state.showDoneOnCal ? '1' : '0');

@@ -1492,3 +1492,69 @@ html.private #view-archive :is(#ar-dir, #ar-q) { -webkit-text-security: disc; }
 @media (max-width: 900px) { .ar-cols, .ar-cols:has(> .ar-list[hidden]) { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "list" "side" "detail"; } .ar-search { flex-wrap: wrap; } }
 #view-archive :is(input:not([type="checkbox"]), select) { border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; background: var(--surface-2); color: var(--text); font-size: 14px; font-weight: normal; }
 #view-archive :is(input, select):focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+
+/* ---------- カレンダーの「時間線」（0.50.0・timeline.js） ---------- */
+
+#view-calendar:not(.timeline-mode) :is(.timeline, .tl-zoom),
+#view-calendar.timeline-mode :is(.calendar, .cal-agenda) { display: none; }
+#view-calendar.timeline-mode .month-nav h2 { min-width: 190px; }
+.cal-opts { display: flex; align-items: center; gap: 14px; }
+.tl-zoom { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.tl-zoom button { font-size: 16px; line-height: 1; padding: 5px 11px; }
+.tl-zoom input { width: 130px; accent-color: var(--accent); }
+.tl-zoom span { min-width: 48px; font-variant-numeric: tabular-nums; }
+
+.timeline { overflow: hidden; }
+.tl-head, .tl-row, .tl-grid { display: grid; grid-template-columns: minmax(220px, 26%) minmax(0, 1fr) 116px; align-items: center; }
+.tl-grid .tl-track { grid-column: 2; }
+.tl-head { height: 32px; background: var(--surface-2); border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; font-weight: 600; }
+.tl-head .tl-track span { position: absolute; top: 7px; white-space: nowrap; }
+.tl-head .tl-track span[style*="width"] { text-align: center; }
+.tl-head .tl-track .now { color: var(--accent); font-weight: 700; }
+.tl-body { position: relative; }
+.tl-grid { position: absolute; inset: 0; pointer-events: none; }
+.tl-track { position: relative; height: 100%; min-width: 0; }
+.tl-grid i { position: absolute; top: 0; bottom: 0; }
+.tl-grid .we { background: var(--surface-2); }
+.tl-grid .line { border-left: 1px solid var(--border); }
+.tl-grid .now { background: var(--accent-soft); border-left: 2px solid var(--accent); }
+.tl-row {
+  position: relative; width: 100%; height: 36px; padding: 0; text-align: left; font-size: 13px;
+  border: none; border-radius: 0; border-top: 1px solid var(--border); background: none;
+}
+.tl-grid + .tl-row { border-top: none; }
+.tl-row:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.tl-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tl-name { display: flex; align-items: center; gap: 7px; padding: 0 12px; min-width: 0; }
+.tl-name .client-chip { flex: 0 1 auto; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-title { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-bar { position: absolute; top: 9px; height: 18px; min-width: 4px; background: var(--c-bar); border: 1px solid var(--c-bar-line); border-radius: 5px; }
+[style*="--pick"] .tl-bar { box-shadow: inset 0 0 0 1px var(--border); }
+.tl-bar.cont-l { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left-style: dashed; }
+.tl-bar.cont-r { border-top-right-radius: 0; border-bottom-right-radius: 0; border-right-style: dashed; }
+.tl-off { position: absolute; top: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.tl-off.left { left: 6px; } .tl-off.right { right: 6px; }
+.tl-due { display: flex; justify-content: flex-end; align-items: baseline; gap: 6px; padding-right: 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tl-due small { color: var(--muted); font-size: 11px; }
+.tl-row.soon .tl-due b { color: var(--warn); }
+.tl-row.overdue .tl-due b { color: var(--danger); }
+.tl-row.overdue .tl-bar { border: 2px solid var(--danger); }
+.tl-row.done { opacity: .5; }
+.tl-row.done .tl-title { text-decoration: line-through; }
+
+/* スマホ幅：案件名と納期を上の段、線を下の段いっぱいに */
+@media (max-width: 860px) {
+  .tl-head, .tl-grid { grid-template-columns: minmax(0, 1fr); }
+  .tl-head :is(.tl-name, .tl-due) { display: none; }
+  .tl-grid .tl-track { grid-column: 1; }
+  .tl-row { grid-template: 30px 20px / minmax(0, 1fr) auto; height: 54px; align-content: center; }
+  .tl-row .tl-track { grid-area: 2 / 1 / 3 / -1; }
+  .tl-row .tl-bar { top: 1px; height: 14px; }
+  .tl-row .tl-off { top: 0; }
+  .tl-name { padding: 0 8px; }
+  .tl-due { padding-right: 8px; }
+  .tl-zoom { margin-left: 0; width: 100%; }
+  .tl-zoom input { flex: 1; width: auto; min-width: 0; }
+  .tl-zoom button { padding: 9px 14px; }
+  .cal-opts { width: 100%; justify-content: space-between; }
+}

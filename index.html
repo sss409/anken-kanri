@@ -193,10 +193,23 @@
           <button class="ghost" data-cal-shift="1" aria-label="次の月">›</button>
           <button class="ghost small" id="cal-today">今月</button>
         </div>
-        <label class="check"><input type="checkbox" id="cal-show-done"> 完了済みも表示</label>
+        <div class="tl-zoom" role="group" aria-label="見える日数">
+          <button class="ghost" id="tl-out" aria-label="縮小（日数を増やす）" title="縮小（日数を増やす）">−</button>
+          <input type="range" id="tl-zoom" min="0" step="1" aria-label="見える日数" title="Ctrl を押しながらホイールでも変えられます">
+          <button class="ghost" id="tl-in" aria-label="拡大（日数を減らす）" title="拡大（日数を減らす）">＋</button>
+          <span id="tl-days"></span>
+        </div>
+        <div class="cal-opts">
+          <label class="check"><input type="checkbox" id="cal-show-done"> 完了済みも表示</label>
+          <div class="segmented list-mode-seg" id="cal-mode" title="カレンダーの見せ方">
+            <button type="button" data-cal-mode="timeline">時間線</button>
+            <button type="button" data-cal-mode="month">カレンダー</button>
+          </div>
+        </div>
       </div>
+      <div class="timeline card" id="timeline"></div>
       <div class="calendar card" id="calendar"></div>
-      <p class="muted legend"><span class="kind-mark short">S</span>ショート <span class="kind-mark long">L</span>ロング　赤枠＝納期切れ　棒をクリックで編集</p>
+      <p class="muted legend"><span class="kind-mark short">S</span>ショート <span class="kind-mark long">L</span>ロング　赤枠＝納期切れ　案件をクリックで編集</p>
       <div class="cal-agenda" id="cal-agenda"></div>
     </section>
 
@@ -894,6 +907,7 @@
   <script src="js/archive-core.js"></script>
   <script src="js/archive.js"></script>
   <script src="js/client-setup.js"></script>
+  <script src="js/timeline.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
