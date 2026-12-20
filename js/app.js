@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.50.0';
+const APP_VERSION = '0.51.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -2678,7 +2678,7 @@ function bindGlobal() {
     state.calMonth = shiftMonth(state.calMonth, Number(b.dataset.calShift));
     renderCalendar();
   }));
-  $('cal-today').addEventListener('click', () => { state.calMonth = monthOf(todayStr()); timeline.shift = 0; renderCalendar(); });
+  $('cal-today').addEventListener('click', () => { state.calMonth = monthOf(todayStr()); timeline.left = null; renderCalendar(); });
   bindTimeline();
   $('cal-show-done').addEventListener('change', (e) => {
     state.showDoneOnCal = e.target.checked;
