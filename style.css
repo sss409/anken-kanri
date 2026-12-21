@@ -120,6 +120,18 @@ body.sheet-open .project-form {
 .quick-dates { display: flex; flex-wrap: wrap; gap: 6px; margin-top: -4px; }
 .quick-dates button { font-size: 12px; padding: 4px 10px; border-radius: 999px; color: var(--muted); background: var(--surface-2); }
 .quick-dates button:hover { color: var(--accent); }
+/* くり返し（毎週、曜日で） */
+#f-repeat button.active { background: var(--surface); color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent); }
+.repeat-box { display: flex; flex-direction: column; gap: 10px; padding: 10px; border: 1px dashed var(--border); border-radius: 8px; }
+.weekday-btns { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.weekday-btns button { padding: 7px 0; font-weight: 700; border-radius: 8px; color: var(--muted); background: var(--surface-2); }
+.weekday-btns button.active { color: #fff; background: var(--accent); border-color: var(--accent); }
+.weekday-btns button[data-wd="6"]:not(.active) { color: #3b82f6; }
+.weekday-btns button[data-wd="0"]:not(.active) { color: var(--danger); }
+.repeat-preview { margin: 0; font-size: 12px; color: var(--muted); }
+.repeat-preview b { color: var(--text); }
+#f-once-dates { display: contents; }
+:is(.repeat-box, #f-repeat-field, #f-once-dates)[hidden] { display: none; }
 .project-form label, .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 600; }
 .project-form label small { font-weight: normal; }
 .field-label { font-size: 12px; }
@@ -160,7 +172,7 @@ body.sheet-open .project-form {
 :is(.due, .tl-due, .pd-due) em { font-style: normal; font-size: 2.1em; font-weight: 800; line-height: 1.1; margin: 0 2px; }
 :is(.due, .tl-due) small { font-size: 12px; font-weight: 600; color: var(--muted); }
 :is(.due, .tl-due, .pd-due).soon b { color: var(--warn); }
-:is(.due, .tl-due, .pd-due).overdue b { color: var(--danger); }
+:is(.due, .tl-due, .pd-due):is(.overdue, .urgent) b { color: var(--danger); }
 .due.done b { color: var(--done); font-size: 15px; }
 .main { min-width: 0; }
 .tags { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }

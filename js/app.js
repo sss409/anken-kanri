@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.53.2';
+const APP_VERSION = '0.54.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -582,7 +582,96 @@ const form = {
   billingTouched: false, // 請求月を手で変えたら納期に追従しない
   feeTouched: false,     // 委託単価を手で変えたら自動入力しない
   opened: null,          // 編集を開いた時の欄の中身（変えた欄だけを書くため）
+  repeat: false,         // 毎週くり返す（追加の時だけ）
+  repeatDays: new Set(), // くり返す納期の曜日（0＝日〜6＝土）
 };
+
+// ---------- くり返し（毎週、決まった曜日が納期の案件をまとめて入れる） ----------
+
+const REPEAT_MAX = 60; // 一度に入れる件数の上限（打ち間違いで何百件もできないように）
+
+function setRepeat(on) {
+  form.repeat = on && !state.editingId;
+  for (const b of $('f-repeat').querySelectorAll('button')) b.classList.toggle('active', (b.dataset.repeat === 'weekly') === form.repeat);
+  $('f-repeat-box').hidden = !form.repeat;
+  $('f-once-dates').hidden = form.repeat;
+  renderRepeat();
+}
+
+// 「いつから」〜「いつまで」の間で、選んだ曜日の日（＝納期）を古い順に
+function repeatDues() {
+  const from = $('f-repeat-from').value;
+  const until = $('f-repeat-until').value;
+  if (!from || !until || until < from || !form.repeatDays.size) return [];
+  const dues = [];
+  for (let d = from; d <= until && dues.length <= REPEAT_MAX; d = addDays(d, 1)) {
+    if (form.repeatDays.has(parseDate(d).getDay())) dues.push(d);
+  }
+  return dues;
+}
+
+function repeatLead() {
+  const n = Number($('f-repeat-lead').value);
+  return Number.isInteger(n) && n >= 0 ? n : 0;
+}
+
+function renderRepeat() {
+  for (const b of $('f-repeat-days').querySelectorAll('button')) b.classList.toggle('active', form.repeatDays.has(Number(b.dataset.wd)));
+  const dues = repeatDues();
+  const el = $('f-repeat-preview');
+  if (!form.repeatDays.size) { el.textContent = '納期の曜日を選んでください'; return; }
+  if (!dues.length) { el.textContent = 'この期間に選んだ曜日がありません'; return; }
+  if (dues.length > REPEAT_MAX) { el.textContent = `一度に入れられるのは ${REPEAT_MAX} 件までです。「いつまで」を短くしてください`; return; }
+  const list = dues.slice(0, 8).map(shortDate).join('・') + (dues.length > 8 ? ' …' : '');
+  el.innerHTML = `<b>${dues.length} 件</b>を追加します（納期 ${esc(list)}）。案件名の後ろに納期の日付が付き、請求月は案件ごとに自動で決まります`;
+}
+
+// くり返しの案件名：入れた名前の後ろに納期の日付を付ける（名前が空なら日付だけ）
+function repeatTitle(title, due) {
+  const d = parseDate(due);
+  const md = `${d.getMonth() + 1}/${d.getDate()}`;
+  return title ? `${title} ${md}` : md;
+}
+
+function bindRepeat() {
+  $('f-repeat').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-repeat]');
+    if (b) setRepeat(b.dataset.repeat === 'weekly');
+  });
+  $('f-repeat-days').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-wd]');
+    if (!b) return;
+    const wd = Number(b.dataset.wd);
+    if (form.repeatDays.has(wd)) form.repeatDays.delete(wd); else form.repeatDays.add(wd);
+    renderRepeat();
+  });
+  $('f-repeat-quick').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-weeks]');
+    if (!b) return;
+    const from = $('f-repeat-from').value || todayStr();
+    const k = b.dataset.weeks;
+    let until;
+    if (k === 'eom' || k === 'eonm') { const d = parseDate(`${shiftMonth(monthOf(todayStr()), k === 'eom' ? 1 : 2)}-01`); d.setDate(0); until = fmtDate(d); }
+    else until = addDays(from, Number(k) * 7 - 1);
+    $('f-repeat-until').value = until;
+    renderRepeat();
+  });
+  for (const id of ['f-repeat-from', 'f-repeat-until', 'f-repeat-lead']) $(id).addEventListener('input', renderRepeat);
+}
+
+// くり返しを 1 件ずつの案件にして入れる（1 件ずつ upsert すると請求月も案件ごとに自動で決まる）
+async function addRepeated(value) {
+  const { dues, lead } = value.repeat;
+  const base = { ...value };
+  delete base.repeat;
+  for (const due of dues) {
+    await upsert({
+      id: newId(), ...base, title: repeatTitle(value.title, due), startDate: addDays(due, -lead), dueDate: due,
+      billingMonth: monthOf(due), billingManual: false, status: 'active', completedAt: null, createdAt: nowIso(),
+    });
+  }
+  return dues.length;
+}
 
 function setKind(kind) {
   form.kind = kind;
@@ -822,6 +911,7 @@ function resetForm({ keepClient = false } = {}) {
   // 続けて追加するときは、クライアント・種別・単価・担当編集者・委託単価をそのまま残す
   const keep = keepClient ? {
     client: $('f-client').value, kind: form.kind, unit: form.unit, price: $('f-price').value, editor: $('f-editor').value, fee: $('f-fee').value,
+    repeatFrom: $('f-repeat-from').value, repeatUntil: $('f-repeat-until').value, repeatLead: $('f-repeat-lead').value,
   } : null;
   state.editingId = null;
   $('project-form').reset();
@@ -839,6 +929,17 @@ function resetForm({ keepClient = false } = {}) {
   $('f-count').value = 1;
   $('f-start').value = todayStr();
   $('f-billing').value = monthOf(todayStr());
+  if (!keepClient) {
+    form.repeatDays = new Set();
+    $('f-repeat-from').value = todayStr();
+    $('f-repeat-until').value = addDays(todayStr(), 27);
+    setRepeat(false);
+  } else {
+    $('f-repeat-from').value = keep.repeatFrom;
+    $('f-repeat-until').value = keep.repeatUntil;
+    $('f-repeat-lead').value = keep.repeatLead;
+    setRepeat(form.repeat);
+  }
   form.extras = [];
   form.outsources = [];
   if (keep) {
@@ -865,6 +966,7 @@ function startEdit(id) {
   $('btn-delete').hidden = false;
   $('form-error').textContent = '';
   $('project-form').classList.add('editing');
+  setRepeat(false);
   $('f-client').value = p.client;
   $('f-title').value = p.title;
   setKind(p.kind);
@@ -902,6 +1004,7 @@ const isNarrow = () => matchMedia('(max-width: 860px)').matches;
 // 案件の追加・編集は、一覧とは別の画面（全面）で入力する
 function openSheet() {
   document.body.classList.add('sheet-open');
+  $('f-repeat-field').hidden = !!state.editingId;
   $('btn-add-more').hidden = !!state.editingId;
   renderExtras(); // 単価タブで決めた追加料金の項目をボタンに出す（同期で変わった分も）
   renderOutsources();
@@ -988,10 +1091,19 @@ function readForm() {
     if (x.price == null || !(x.price >= 0)) return { error: `追加料金「${x.name}」の単価を入れてください` };
     if (!Number.isInteger(x.qty) || x.qty < 1) return { error: `追加料金「${x.name}」の回数は1以上の整数で入れてください` };
   }
-  if (!v.startDate || !v.dueDate) return { error: '着手日と納期を入れてください' };
-  if (v.dueDate < v.startDate) return { error: '納期が着手日より前になっています' };
-  if (!v.billingMonth) return { error: '請求月を入れてください' };
-  if (!form.billingLocked || form.billingTouched) v.billingManual = form.billingTouched;
+  if (form.repeat) {
+    const dues = repeatDues();
+    if (!form.repeatDays.size) return { error: 'くり返す納期の曜日を選んでください' };
+    if (!dues.length) return { error: '「いつから」〜「いつまで」の間に、選んだ曜日がありません' };
+    if (dues.length > REPEAT_MAX) return { error: `一度に入れられるのは ${REPEAT_MAX} 件までです。「いつまで」を短くしてください` };
+    if (!Number.isInteger(Number($('f-repeat-lead').value)) || Number($('f-repeat-lead').value) < 0) return { error: '着手日は納期の何日前かを、0以上の整数で入れてください' };
+    v.repeat = { dues, lead: repeatLead() };
+  } else {
+    if (!v.startDate || !v.dueDate) return { error: '着手日と納期を入れてください' };
+    if (v.dueDate < v.startDate) return { error: '納期が着手日より前になっています' };
+    if (!v.billingMonth) return { error: '請求月を入れてください' };
+    if (!form.billingLocked || form.billingTouched) v.billingManual = form.billingTouched;
+  }
   // ディレクター機能がオフの間は、担当編集者・委託単価に触らない（入っている値はそのまま残す）
   if (isDirector()) {
     v.editor = $('f-editor').value.trim();
@@ -1038,6 +1150,12 @@ async function onSubmit(e, { more = false } = {}) {
     resetForm();
     closeSheet();
     showToast(`「${value.title || value.client}」を更新しました`, null);
+  } else if (value.repeat) {
+    const n = await addRepeated(value);
+    resetForm({ keepClient: true });
+    showToast(`「${value.title || value.client}」を毎週のくり返しで ${n} 件追加しました`, null);
+    if (more) { $('project-form').scrollTop = 0; $('f-title').focus(); }
+    else { setRepeat(false); closeSheet(); } // 次に開いた時は「1回だけ」から
   } else {
     const id = newId();
     await upsert({ id, ...value, status: 'active', completedAt: null, createdAt: nowIso() });
@@ -1080,6 +1198,7 @@ function bindForm() {
   $('f-minutes').addEventListener('input', updateAmount);
   bindExtras();
   bindOutsources();
+  bindRepeat();
   $('f-client').addEventListener('change', onClientChosen);
   $('f-price').addEventListener('input', () => { form.priceTouched = true; $('f-price-src').textContent = ''; updateAmount(); });
   // クライアント・編集者をボタンで選ぶ
@@ -1167,8 +1286,9 @@ function renderClientOptions() {
 function dueBadge(p) {
   const left = diffDays(todayStr(), p.dueDate);
   if (left < 0) return { cls: 'overdue', html: `<em>${-left}</em>日超過` };
-  if (left === 0) return { cls: 'soon', html: '<em>今日</em>' };
-  return { cls: left <= 2 ? 'soon' : '', html: `あと<em>${left}</em>日` };
+  if (left === 0) return { cls: 'urgent', html: '<em>今日</em>' };
+  // あと 1 日（と今日）は赤、あと 2 日は橙
+  return { cls: left === 1 ? 'urgent' : left <= 2 ? 'soon' : '', html: `あと<em>${left}</em>日` };
 }
 
 // 納期までの日数（大きく）と日付（小さく）。どの画面でも、行の左端にこの形で置く

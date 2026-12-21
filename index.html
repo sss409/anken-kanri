@@ -409,6 +409,48 @@
         <div class="page-col">
         <section class="card form-sec">
           <h3>日程</h3>
+          <!-- くり返し（追加の時だけ）：毎週決まった曜日が納期の案件を、終わりの日までまとめて入れる -->
+          <div class="field" id="f-repeat-field">
+            <span class="field-label">くり返し</span>
+            <div class="segmented" id="f-repeat">
+              <button type="button" data-repeat="once">1回だけ</button>
+              <button type="button" data-repeat="weekly">毎週（曜日で）</button>
+            </div>
+          </div>
+          <div class="repeat-box" id="f-repeat-box" hidden>
+            <div class="field">
+              <span class="field-label">納期の曜日 <small class="muted">（いくつでも選べます）</small></span>
+              <div class="weekday-btns" id="f-repeat-days">
+                <button type="button" data-wd="1">月</button>
+                <button type="button" data-wd="2">火</button>
+                <button type="button" data-wd="3">水</button>
+                <button type="button" data-wd="4">木</button>
+                <button type="button" data-wd="5">金</button>
+                <button type="button" data-wd="6">土</button>
+                <button type="button" data-wd="0">日</button>
+              </div>
+            </div>
+            <div class="row2">
+              <label>いつから（最初の納期の候補）
+                <input id="f-repeat-from" type="date">
+              </label>
+              <label>いつまで
+                <input id="f-repeat-until" type="date">
+              </label>
+            </div>
+            <div class="quick-dates" id="f-repeat-quick" aria-label="いつまでをすぐ決める">
+              <button type="button" data-weeks="2">2週間</button>
+              <button type="button" data-weeks="4">4週間</button>
+              <button type="button" data-weeks="8">8週間</button>
+              <button type="button" data-weeks="eom">今月末</button>
+              <button type="button" data-weeks="eonm">来月末</button>
+            </div>
+            <label>着手日は納期の何日前
+              <input id="f-repeat-lead" type="number" min="0" max="60" step="1" inputmode="numeric" value="2">
+            </label>
+            <p class="repeat-preview" id="f-repeat-preview"></p>
+          </div>
+          <div id="f-once-dates">
           <div class="row2">
             <label>着手日
               <input id="f-start" type="date" required>
@@ -429,6 +471,7 @@
             <input id="f-billing" type="month" required>
           </label>
           <button type="button" class="ghost tiny" id="f-billing-auto" hidden>請求月を自動に戻す</button>
+          </div>
         </section>
 
         <section class="card form-sec">
