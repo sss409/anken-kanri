@@ -130,6 +130,15 @@ body.sheet-open .project-form {
 .weekday-btns button[data-wd="0"]:not(.active) { color: var(--danger); }
 .repeat-preview { margin: 0; font-size: 12px; color: var(--muted); }
 .repeat-preview b { color: var(--text); }
+#f-repeat-box [hidden] { display: none !important; }
+#f-repeat-nths { grid-template-columns: repeat(5, 1fr); }
+.date-btns { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
+.date-btns button { padding: 6px 0; font-size: 12px; font-weight: 600; border-radius: 8px; color: var(--muted); background: var(--surface-2); }
+.date-btns button.wide { grid-column: span 3; }
+.date-btns button.active { color: #fff; background: var(--accent); border-color: var(--accent); }
+.recur-tag { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--border); color: var(--muted); white-space: nowrap; }
+.recur-list li.stopped .trash-title { opacity: .55; }
+.recur-btns { display: flex; gap: 6px; flex-shrink: 0; }
 #f-once-dates { display: contents; }
 :is(.repeat-box, #f-repeat-field, #f-once-dates)[hidden] { display: none; }
 .project-form label, .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 600; }

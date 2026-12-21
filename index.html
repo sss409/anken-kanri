@@ -409,16 +409,36 @@
         <div class="page-col">
         <section class="card form-sec">
           <h3>日程</h3>
-          <!-- くり返し（追加の時だけ）：毎週決まった曜日が納期の案件を、終わりの日までまとめて入れる -->
+          <!-- くり返し（追加の時だけ）：決まりを残し、納期が来て 1 件終わるごとに次の案件を自動で足し続ける（recurring.js） -->
           <div class="field" id="f-repeat-field">
             <span class="field-label">くり返し</span>
             <div class="segmented" id="f-repeat">
               <button type="button" data-repeat="once">1回だけ</button>
-              <button type="button" data-repeat="weekly">毎週（曜日で）</button>
+              <button type="button" data-repeat="recur">くり返す</button>
             </div>
           </div>
           <div class="repeat-box" id="f-repeat-box" hidden>
-            <div class="field">
+            <label>間隔
+              <select id="f-repeat-kind">
+                <option value="weekly-1">毎週</option>
+                <option value="weekly-2">2週ごと</option>
+                <option value="weekly-3">3週ごと</option>
+                <option value="weekly-4">4週ごと</option>
+                <option value="monthlyNth-1">毎月（第◯ ◯曜日）</option>
+                <option value="monthlyDay-1">毎月（日付）</option>
+              </select>
+            </label>
+            <div class="field" id="f-repeat-nths-field" hidden>
+              <span class="field-label">第何週 <small class="muted">（いくつでも選べます）</small></span>
+              <div class="weekday-btns" id="f-repeat-nths">
+                <button type="button" data-nth="1">第1</button>
+                <button type="button" data-nth="2">第2</button>
+                <button type="button" data-nth="3">第3</button>
+                <button type="button" data-nth="4">第4</button>
+                <button type="button" data-nth="5">最終</button>
+              </div>
+            </div>
+            <div class="field" id="f-repeat-days-field">
               <span class="field-label">納期の曜日 <small class="muted">（いくつでも選べます）</small></span>
               <div class="weekday-btns" id="f-repeat-days">
                 <button type="button" data-wd="1">月</button>
@@ -430,24 +450,39 @@
                 <button type="button" data-wd="0">日</button>
               </div>
             </div>
+            <div class="field" id="f-repeat-dates-field" hidden>
+              <span class="field-label">納期の日付 <small class="muted">（いくつでも選べます）</small></span>
+              <div class="date-btns" id="f-repeat-dates"></div>
+            </div>
             <div class="row2">
-              <label>いつから（最初の納期の候補）
+              <label>いつから
                 <input id="f-repeat-from" type="date">
               </label>
-              <label>いつまで
+              <label>いつまで <small class="muted">（空＝止めるまでずっと）</small>
                 <input id="f-repeat-until" type="date">
               </label>
             </div>
             <div class="quick-dates" id="f-repeat-quick" aria-label="いつまでをすぐ決める">
-              <button type="button" data-weeks="2">2週間</button>
-              <button type="button" data-weeks="4">4週間</button>
-              <button type="button" data-weeks="8">8週間</button>
-              <button type="button" data-weeks="eom">今月末</button>
-              <button type="button" data-weeks="eonm">来月末</button>
+              <button type="button" data-until="none">ずっと</button>
+              <button type="button" data-until="0">今月末</button>
+              <button type="button" data-until="1">来月末</button>
+              <button type="button" data-until="3">3か月後の月末</button>
             </div>
-            <label>着手日は納期の何日前
-              <input id="f-repeat-lead" type="number" min="0" max="60" step="1" inputmode="numeric" value="2">
-            </label>
+            <div class="row2">
+              <label>着手日は納期の何日前
+                <input id="f-repeat-lead" type="number" min="0" max="60" step="1" inputmode="numeric" value="2">
+              </label>
+              <label>先に入れておく件数
+                <select id="f-repeat-ahead">
+                  <option value="1">1件</option>
+                  <option value="2" selected>2件</option>
+                  <option value="3">3件</option>
+                  <option value="4">4件</option>
+                  <option value="6">6件</option>
+                  <option value="8">8件</option>
+                </select>
+              </label>
+            </div>
             <p class="repeat-preview" id="f-repeat-preview"></p>
           </div>
           <div id="f-once-dates">
@@ -785,6 +820,12 @@
         </form>
       </section>
 
+      <section class="card set-section" id="recur-section">
+        <h3>くり返しの案件 <span class="muted" id="recur-count"></span></h3>
+        <p class="set-help">「＋ 案件を追加」の「くり返す」で作った決まりです。納期が来て 1 件終わるごとに、次の案件が自動で入ります。「止める」と次から入らなくなります。</p>
+        <ul class="trash-list recur-list" id="recur-list"></ul>
+      </section>
+
       <section class="card set-section" id="trash-section">
         <h3>ゴミ箱 <span class="muted" id="trash-count"></span></h3>
         <p class="set-help">消した案件（アプリ・Claude のどちらで消したものも）はここに入ります。「戻す」で元に戻せます。</p>
@@ -956,6 +997,7 @@
   <script src="js/archive.js"></script>
   <script src="js/client-setup.js"></script>
   <script src="js/timeline.js"></script>
+  <script src="js/recurring.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
