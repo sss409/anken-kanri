@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.53.1';
+const APP_VERSION = '0.53.2';
 
 const $ = (id) => document.getElementById(id);
 
@@ -161,12 +161,12 @@ function bindPeers() {
     };
     notifyPeers({ type: 'hello', version: APP_VERSION });
   }
-  // 開いたままの窓でも、前に出てきた時に公開されている版を見る（10 分に 1 回まで）
+  // 開いたままの窓でも、前に出てきた時に公開されている版を見る（1 分に 1 回まで・0.53.2 で 10 分から縮めた）
   let lastCheck = Date.now();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState !== 'visible') return;
     freshLocal().catch(() => {});
-    if (location.protocol === 'file:' || Date.now() - lastCheck < 10 * 60_000) return;
+    if (location.protocol === 'file:' || Date.now() - lastCheck < 60_000) return;
     lastCheck = Date.now();
     fetch('js/app.js', { cache: 'no-cache' }).then((r) => (r.ok ? r.text() : ''))
       .then((t) => noticeNewer(/APP_VERSION = '([\d.]+)'/.exec(t)?.[1])).catch(() => {});
