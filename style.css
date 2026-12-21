@@ -1249,7 +1249,7 @@ html.private .client-icon.noimg { color: transparent; }
 /* アイコンのリンク（YouTube・X・Twitch）と、クライアントの設定の欄も伏せる */
 html.private .pd-link input, html.private .pr-link input, html.private #client-setup input { -webkit-text-security: disc; }
 html.private #invoice-paper, html.private #invoice-pages { filter: blur(9px); }
-html.private #f-client, html.private #price-add-name, html.private #f-price, html.private #f-fee,
+html.private #f-client, html.private #f-title, html.private #price-add-name, html.private #f-price, html.private #f-fee,
 html.private #extra-add-price, html.private input[type="number"].price-input { -webkit-text-security: disc; }
 .private-banner { display: none; }
 html.private .private-banner {
@@ -1260,6 +1260,13 @@ html.private .private-banner {
 .private-btn { padding: 6px 9px; color: var(--muted); }
 .private-btn:hover { color: var(--accent); }
 .private-btn svg { width: 18px; height: 18px; display: block; }
+/* オフは目、オンは斜線の目（0.53.1）。スマホは押した後も :hover が残るので、色と枠はオン・オフだけで決める */
+.private-btn .eye-shut, .private-btn.on .eye-open { display: none; }
+.private-btn.on .eye-shut { display: block; }
+.private-btn.on { border-color: var(--accent); }
+@media (hover: none) {
+  .private-btn:not(.on):hover { color: var(--muted); border-color: var(--border); }
+}
 
 /* PDF の 1 ページ（A4・794×1123px）。2 枚以上の時は下にページ番号（0.28.0） */
 .invoice-paper.pdf-page { position: relative; box-sizing: border-box; overflow: hidden; padding: 36px 52px; }
@@ -1570,7 +1577,9 @@ html.private #view-archive :is(#ar-dir, #ar-q) { -webkit-text-security: disc; }
 @media (max-width: 860px) {
   .timeline { max-height: none; --tl-name-w: 0px; --tl-due-w: 0px; --tl-due-m: 100px; }
   .tl-head, .tl-grid { grid-template-columns: minmax(0, 1fr); }
-  .tl-row :is(.tl-name, .tl-due), .tl-row:hover :is(.tl-name, .tl-due) { background: none; border: none; }
+  /* 上の段（日数・案件名）は地を塗って、日付の縦線と今日の帯が文字に重ならないように（0.53.1）。線は下の段にだけ出る */
+  .tl-row :is(.tl-name, .tl-due) { background: var(--surface); border: none; }
+  .tl-row:hover :is(.tl-name, .tl-due) { background: color-mix(in srgb, var(--accent) 8%, var(--surface)); border: none; }
   .tl-row .tl-due { grid-area: 1 / 1; width: var(--tl-due-m); flex-direction: column; align-items: flex-start; justify-content: center; gap: 0; line-height: 1.1; padding: 0 0 0 8px; }
   .tl-row .tl-due em { font-size: 22px; line-height: 1; }
   .tl-row .tl-name { grid-area: 1 / 2; justify-self: start; left: var(--tl-due-m); width: calc(var(--tl-view) - var(--tl-due-m)); }

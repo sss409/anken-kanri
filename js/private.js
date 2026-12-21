@@ -1,10 +1,11 @@
 // プライベート表示（0.27.0）
-// 画面共有の時に、クライアントの名前と金額を見せない。データは変えず、画面の文字だけを伏せる。
+// 画面共有の時に、クライアントの名前・案件名（0.53.1）・金額を見せない。データは変えず、画面の文字だけを伏せる。
 // オフに戻すと、伏せた文字は元に戻る（伏せた後にアプリが書き換えた所は、アプリの新しい文字のまま）。
 // 請求書の用紙（#invoice-paper）は文字を変えずにぼかすだけ（PDF は用紙の写しから作るため）。
 
 const PRIVATE_MASK_NAME = '●●●';
 const PRIVATE_MASK_MONEY = '¥•••';
+const PRIVATE_MASK_TITLE = '••••••';
 const PRIVATE_MONEY_RE = /¥-?[\d,]+/g;
 
 const privateState = {
@@ -12,6 +13,7 @@ const privateState = {
   observer: null,
   masked: [],    // [{ node, attr, original, shown }]（attr が null なら文字のノード）
   names: [],     // 伏せるクライアント名（長い順）
+  titles: [],    // 伏せる案件名（長い順・0.53.1）
 };
 
 const isPrivate = () => privateState.on;
@@ -25,8 +27,17 @@ function privateClientNames() {
   return [...set].filter((n) => n && n.trim()).sort((a, b) => b.length - a.length);
 }
 
+// 伏せる案件名（0.53.1）。短い名前（3 文字まで）は、画面の言葉（「ショート」など）まで伏せないよう、文字がその名前だけの所で伏せる
+function privateTitles() {
+  const set = new Set(state.projects.map((p) => (p.title ?? '').trim()));
+  return [...set].filter((t) => t).sort((a, b) => b.length - a.length);
+}
+
 function privateMaskText(s) {
+  const whole = s.trim();
+  if (whole && privateState.titles.includes(whole)) return s.replace(whole, PRIVATE_MASK_TITLE);
   let out = s.replace(PRIVATE_MONEY_RE, PRIVATE_MASK_MONEY);
+  for (const t of privateState.titles) if (t.length >= 4 && out.includes(t)) out = out.split(t).join(PRIVATE_MASK_TITLE);
   for (const n of privateState.names) if (out.includes(n)) out = out.split(n).join(PRIVATE_MASK_NAME);
   return out;
 }
@@ -57,6 +68,7 @@ function privateMaskNode(node) {
 function privateScan(root) {
   privateState.observer?.disconnect();
   privateState.names = privateClientNames();
+  privateState.titles = privateTitles();
   privateMaskNode(root);
   // 消えたノードの記録は捨てる
   privateState.masked = privateState.masked.filter((r) => r.node.isConnected);
@@ -100,7 +112,7 @@ function applyPrivate(on) {
   const btn = $('btn-private');
   if (btn) {
     btn.classList.toggle('on', on);
-    btn.title = on ? 'プライベート表示をやめる（名前・金額を出す）' : 'プライベート表示（画面共有の時に名前・金額を隠す）';
+    btn.title = on ? 'プライベート表示をやめる（名前・案件名・金額を出す）' : 'プライベート表示（画面共有の時に名前・案件名・金額を隠す）';
     btn.setAttribute('aria-label', btn.title);
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
   }
@@ -111,5 +123,5 @@ function applyPrivate(on) {
 function setPrivate(on) {
   prefSet('private', on ? '1' : '0');
   applyPrivate(on);
-  showToast(on ? 'プライベート表示：クライアント名と金額を隠しました' : 'プライベート表示をやめました', null);
+  showToast(on ? 'プライベート表示：クライアント名・案件名・金額を隠しました' : 'プライベート表示をやめました', null);
 }
