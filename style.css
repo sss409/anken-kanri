@@ -1458,10 +1458,12 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .ar-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ar-warn { color: var(--danger); }
 /* 1. アイコンと名前で人を選ぶ → 2. プラットフォームを選ぶ（2 の行はいつも同じ高さにして、下がずれないようにする） */
-.ar-people { display: flex; flex-wrap: wrap; gap: 8px; }
-.ar-person { display: inline-flex; align-items: center; gap: 8px; max-width: 240px; padding: 5px 14px 5px 6px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 14px; }
-.ar-person .ar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.client-icon.ar-face { width: 36px; height: 36px; }
+/* 同じ大きさの枠に、アイコンを上・名前を下に置く。名前の長さや人数が違っても縦横がそろう */
+.ar-people { display: grid; grid-template-columns: repeat(auto-fill, 104px); grid-auto-rows: 1fr; gap: 8px; }
+.ar-person { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 6px; min-width: 0; padding: 10px 6px 8px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 12px; line-height: 1.35; white-space: normal; }
+.ar-person .ar-name { width: 100%; text-align: center; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.client-icon.ar-face { width: 52px; height: 52px; }
+.client-icon.ar-face.noimg { font-size: 20px; border-style: solid; }
 .ar-person.active, .ar-side-btn.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
 @media (hover: hover) { .ar-person:hover, .ar-side-btn:hover { border-color: var(--accent); } }
 .ar-sides { display: flex; align-items: center; gap: 8px; height: 40px; margin: 10px 0; font-size: 14px; }
