@@ -59,6 +59,18 @@ body {
   line-height: 1.5;
 }
 
+/* 縦のスクロールバーの場所を、出ていない時もいつも空けておく（バーが出たり消えたりしても中身が横にずれない。0.56.6）
+   バーが中身に重なる端末（スマホ）では、空きは 0 になる */
+@media screen {
+  html,
+  .project-form, .page-view, .invoice-view, .pd-head, .pd-foot, .pd-body, .info-body,
+  .timeline, .ar-list, .ar-side, #ar-jobs, .publish-videos, .trash-list, .link-log, #iv-pick-list { scrollbar-gutter: stable; }
+  /* 全面で開く物は、自分の中に同じ分を空ける。後ろの一覧の分と二重にしない */
+  html:has(body.sheet-open, body.page-open, body.invoice-open, .project-detail[open]) { scrollbar-gutter: auto; }
+  body:has(.project-detail[open]) { overflow: hidden; }
+  .pd-head, .pd-foot { flex: none; overflow: hidden; } /* 下の中身と右の端をそろえる */
+}
+
 button, input, textarea, select { font: inherit; color: inherit; }
 
 button {

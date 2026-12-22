@@ -12,6 +12,9 @@
   // 幅を変えた後、画面の描き直しが 2 回済むまで待つ（合図が遅れて届く画面でも、変わる途中を測らない）
   const settle = (win) => Promise.race([wait(4000), new Promise((r) => win.requestAnimationFrame(() => win.requestAnimationFrame(r)))]);
 
+  // 一覧の中身の幅。html の clientWidth は、空けてあるだけの場所を引かないので使わない
+  const pageWidth = (doc) => doc.documentElement.getBoundingClientRect().width;
+
   async function openFrame() {
     const f = document.createElement('iframe');
     f.style.cssText = 'position:fixed;left:0;top:0;height:800px;width:1280px;z-index:9999';
@@ -40,6 +43,31 @@
     return bad;
   }
 
+  // 全面で開く物も、一覧と同じ分だけスクロールバーの場所を空けているか（二重に空けても、空けなくても、開いた時に横へずれる）
+  function checkLayers(doc, main) {
+    const win = doc.defaultView;
+    const bad = [];
+    const layers = [['sheet-open', 'project-form'], ['page-open', 'settings-view'], ['invoice-open', 'invoice-view']];
+    const measure = (name, el) => {
+      if (el.clientWidth !== main) bad.push(`${name}の中身の幅が ${el.clientWidth}px（一覧は ${main}px）`);
+      if (el.getBoundingClientRect().right !== win.innerWidth) bad.push(`${name}の右に、後ろの空きが残る`);
+    };
+    for (const [cls, id] of layers) {
+      const el = doc.getElementById(id);
+      doc.body.classList.add(cls);
+      if (cls === 'page-open') el.classList.add('open');
+      measure(id, el);
+      doc.body.classList.remove(cls);
+      el.classList.remove('open');
+    }
+    const detail = doc.getElementById('project-detail');
+    detail.showModal();
+    for (const part of ['head', 'foot', 'body']) measure(`詳細の${part}`, detail.querySelector(`.pd-${part}`));
+    detail.close();
+    if (pageWidth(doc) !== main) bad.push('全面の物を閉じた後、一覧の幅が元に戻らない');
+    return bad;
+  }
+
   window.pcCheck = async () => {
     if (location.port !== TEST_PORT) return `見本データの画面（ポート ${TEST_PORT}）でだけ動かす`;
     if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return 'PC の表示（マウス）にしてから動かす';
@@ -53,13 +81,16 @@
         f.style.width = `${width}px`;
         await settle(f.contentWindow);
         await wait(50);
+        const main = pageWidth(doc);
         for (const b of [...doc.querySelectorAll('#tabs button')].filter(seen)) {
           b.click();
           await wait(20);
           const over = doc.documentElement.scrollWidth - f.contentWindow.innerWidth;
-          const bad = [...checkTabs(doc, width, style), ...(over > 0 ? [`横に ${over}px はみ出す`] : [])];
+          const slip = pageWidth(doc) - main;
+          const bad = [...checkTabs(doc, width, style), ...(over > 0 ? [`横に ${over}px はみ出す`] : []), ...(slip ? [`スクロールバーの分、中身の幅が ${slip}px 変わる`] : [])];
           for (const text of bad) report.直す.push(`${style}・幅${width}・${b.dataset.tab}：${text}`);
         }
+        for (const text of checkLayers(doc, main)) report.直す.push(`${style}・幅${width}：${text}`);
       }
     }
     doc.querySelector(`[data-tab-style="${before}"]`).click();
