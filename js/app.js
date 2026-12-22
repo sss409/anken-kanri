@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.56.0';
+const APP_VERSION = '0.56.1';
 
 const $ = (id) => document.getElementById(id);
 
@@ -540,12 +540,19 @@ function applyTabs() {
 const lastTabOf = {};
 const groupTabs = (g) => { const shown = new Set(shownTabs()); return [...g.querySelectorAll('button')].map((b) => b.dataset.tab).filter((t) => shown.has(t)); };
 
+// 押している最中のボタンを作り直さないように、出すまとまりが変わった時だけ作り、あとは印だけ変える
 function renderTabGroups() {
-  $('tab-groups').innerHTML = [...$('tabs').querySelectorAll('.tab-group')].filter((g) => groupTabs(g).length).map((g) => {
+  const nav = $('tab-groups');
+  const groups = [...$('tabs').querySelectorAll('.tab-group')].filter((g) => groupTabs(g).length);
+  const shown = [...nav.children].map((b) => b.dataset.tabGroup).join();
+  if (shown !== groups.map((g) => g.dataset.group).join()) {
+    nav.innerHTML = groups.map((g) => `<button type="button" data-tab-group="${g.dataset.group}">${g.querySelector('button svg').outerHTML}<span>${g.querySelector('.tab-group-name').textContent}</span></button>`).join('');
+  }
+  groups.forEach((g, i) => {
     const on = groupTabs(g).includes(state.tab);
-    const icon = g.querySelector('button svg').outerHTML;
-    return `<button type="button" data-tab-group="${g.dataset.group}" class="${on ? 'active' : ''}"${on ? ' aria-current="true"' : ''}>${icon}<span>${g.querySelector('.tab-group-name').textContent}</span></button>`;
-  }).join('');
+    nav.children[i].classList.toggle('active', on);
+    if (on) nav.children[i].setAttribute('aria-current', 'true'); else nav.children[i].removeAttribute('aria-current');
+  });
 }
 
 function openTabGroup(key) {
@@ -553,12 +560,15 @@ function openTabGroup(key) {
   if (tabs.length) setTab(tabs.includes(lastTabOf[key]) ? lastTabOf[key] : tabs[0]);
 }
 
-// 横に送るタブで、開いているタブが端に隠れないようにする
+// 横に送るタブで、開いているタブが端に隠れている時だけ、見える所まで送る（見えている時は動かさない）
 function revealActiveTab() {
   const nav = $('tabs');
   const b = nav.querySelector('button.active');
   if (!b || nav.scrollWidth <= nav.clientWidth) return;
-  nav.scrollLeft += b.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - b.offsetWidth) / 2;
+  const box = nav.getBoundingClientRect();
+  const r = b.getBoundingClientRect();
+  if (r.left < box.left) nav.scrollLeft += r.left - box.left;
+  else if (r.right > box.right) nav.scrollLeft += r.right - box.right;
 }
 
 // 最初の決定は画面の幅と同じく index.html の先頭。見た目は style.css の data-tabs で変わる
@@ -581,7 +591,12 @@ function toggleTabPick(tab) {
   if (off.has(state.tab)) setTab(shownTabs()[0]); // 開いているタブを隠したら、出ている最初のタブへ
 }
 
+// タブごとのスクロール位置。戻った時に前に見ていた所から続けられる（初めて開くタブは一番上）
+const tabScroll = {};
+
 function setTab(tab) {
+  const moved = state.tab !== tab;
+  if (moved) { tabScroll[state.tab] = scrollY; Hold.release(); }
   state.tab = tab;
   prefSet('tab', tab);
   if (tab !== 'archive') Archive.stopPreview();
@@ -594,6 +609,7 @@ function setTab(tab) {
   revealActiveTab();
   for (const v of document.querySelectorAll('.view')) v.classList.toggle('active', v.id === `view-${tab}`);
   renderAll();
+  if (moved) window.scrollTo({ top: tabScroll[tab] ?? 0, behavior: 'instant' });
 }
 
 function renderAll() {

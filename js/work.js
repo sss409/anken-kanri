@@ -442,7 +442,7 @@ function bindWork() {
     const b = e.target.closest('[data-strip]');
     if (!b) return;
     const a = b.dataset.strip;
-    if (a === 'open') { work.date = todayStr(); work.unit = 'day'; setTab('work'); }
+    if (a === 'open') { work.date = todayStr(); work.unit = 'day'; setTab('work'); window.scrollTo(0, 0); }
     else if (a === 'break') pressWorkBreak();
     else if (a === 'resume') resumeWork();
     else if (a === 'end') endWork();
