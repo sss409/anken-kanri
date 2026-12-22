@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.56.1';
+const APP_VERSION = '0.56.2';
 
 const $ = (id) => document.getElementById(id);
 
@@ -531,44 +531,23 @@ function applyTabs() {
     const name = (b.querySelector('.label-long') ?? b).textContent.trim();
     return `<button type="button" class="tab-pick" data-tab-pick="${b.dataset.tab}" aria-pressed="${on}">${on ? '✓ ' : ''}${esc(name)}</button>`;
   }).join('');
-  renderTabGroups();
 }
 
 // ---------- タブの形（横に並べる／左に縦のメニュー。0.56.0） ----------
 
-// まとまりごとに最後に開いたタブ。スマホの下のまとまりを押した時に、そこへ戻る
-const lastTabOf = {};
-const groupTabs = (g) => { const shown = new Set(shownTabs()); return [...g.querySelectorAll('button')].map((b) => b.dataset.tab).filter((t) => shown.has(t)); };
-
-// 押している最中のボタンを作り直さないように、出すまとまりが変わった時だけ作り、あとは印だけ変える
-function renderTabGroups() {
-  const nav = $('tab-groups');
-  const groups = [...$('tabs').querySelectorAll('.tab-group')].filter((g) => groupTabs(g).length);
-  const shown = [...nav.children].map((b) => b.dataset.tabGroup).join();
-  if (shown !== groups.map((g) => g.dataset.group).join()) {
-    nav.innerHTML = groups.map((g) => `<button type="button" data-tab-group="${g.dataset.group}">${g.querySelector('button svg').outerHTML}<span>${g.querySelector('.tab-group-name').textContent}</span></button>`).join('');
-  }
-  groups.forEach((g, i) => {
-    const on = groupTabs(g).includes(state.tab);
-    nav.children[i].classList.toggle('active', on);
-    if (on) nav.children[i].setAttribute('aria-current', 'true'); else nav.children[i].removeAttribute('aria-current');
-  });
-}
-
-function openTabGroup(key) {
-  const tabs = groupTabs($('tabs').querySelector(`[data-group="${key}"]`));
-  if (tabs.length) setTab(tabs.includes(lastTabOf[key]) ? lastTabOf[key] : tabs[0]);
-}
-
-// 横に送るタブで、開いているタブが端に隠れている時だけ、見える所まで送る（見えている時は動かさない）
+// 横（「左に縦」の時は縦）に送るタブで、開いているタブが端に隠れている時だけ、見える所まで送る（見えている時は動かさない）
 function revealActiveTab() {
   const nav = $('tabs');
   const b = nav.querySelector('button.active');
-  if (!b || nav.scrollWidth <= nav.clientWidth) return;
-  const box = nav.getBoundingClientRect();
+  if (!b) return;
+  const pad = 5; // 端の角丸と枠にかからない分
+  const n = nav.getBoundingClientRect();
+  const box = { left: n.left + pad, right: n.right - pad, top: n.top + pad, bottom: n.bottom - pad };
   const r = b.getBoundingClientRect();
   if (r.left < box.left) nav.scrollLeft += r.left - box.left;
   else if (r.right > box.right) nav.scrollLeft += r.right - box.right;
+  if (r.top < box.top) nav.scrollTop += r.top - box.top;
+  else if (r.bottom > box.bottom) nav.scrollTop += r.bottom - box.bottom;
 }
 
 // 最初の決定は画面の幅と同じく index.html の先頭。見た目は style.css の data-tabs で変わる
@@ -603,9 +582,8 @@ function setTab(tab) {
   for (const b of $('tabs').querySelectorAll('button')) {
     const on = b.dataset.tab === tab;
     b.classList.toggle('active', on);
-    if (on) { b.setAttribute('aria-current', 'page'); lastTabOf[b.closest('.tab-group').dataset.group] = tab; } else b.removeAttribute('aria-current');
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   }
-  renderTabGroups();
   revealActiveTab();
   for (const v of document.querySelectorAll('.view')) v.classList.toggle('active', v.id === `view-${tab}`);
   renderAll();
@@ -2762,10 +2740,6 @@ function bindGlobal() {
   $('tabs').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-tab]');
     if (b) setTab(b.dataset.tab);
-  });
-  $('tab-groups').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-tab-group]');
-    if (b) openTabGroup(b.dataset.tabGroup);
   });
   document.addEventListener('click', (e) => {
     const r = e.target.closest('[data-request]');

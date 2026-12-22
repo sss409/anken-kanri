@@ -4,7 +4,7 @@
 const Hold = (() => {
   const HOLD_MS = 1500; // 保存を待ってから描き直す物があるので、押してからこの間だけ見る
   // わざと別の場所へ動かすボタンと、自分で位置を決めている画面は対象にしない
-  const SKIP = '[data-bill-month], #view-archive, #tabs, #tab-groups, .timeline';
+  const SKIP = '[data-bill-month], #view-archive, #tabs, .timeline';
   const ITEMS = 'button, [data-detail], [data-id]';
   let held = null;
 
