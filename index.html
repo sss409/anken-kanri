@@ -22,6 +22,10 @@
       var width = 'wide';
       try { width = localStorage.getItem('viewWidth') || 'wide'; } catch (e) { /* 読めなければ広い幅 */ }
       document.documentElement.dataset.width = width === 'narrow' ? 'narrow' : 'wide';
+      // タブの形（top＝横に並べる / side＝左に縦のメニュー）
+      var tabs = 'top';
+      try { tabs = localStorage.getItem('tabStyle') || 'top'; } catch (e) { /* 読めなければ横 */ }
+      document.documentElement.dataset.tabs = tabs === 'side' ? 'side' : 'top';
     })();
   </script>
 </head>
@@ -30,17 +34,28 @@
   <header class="app-header">
     <h1>案件管理 <span class="version" id="app-version"></span></h1>
     <nav class="tabs" id="tabs">
-      <button data-tab="list">案件</button>
-      <button data-tab="work"><span class="label-long">作業枠</span><span class="label-short">作業</span></button>
-      <button data-tab="clients">クライアント</button>
-      <button data-tab="calendar">カレンダー</button>
-      <button data-tab="archive" hidden>配信</button>
-      <button data-tab="billing">請求</button>
-      <button data-tab="quotes">見積</button>
-      <button data-tab="done"><span class="label-long">完了済み</span><span class="label-short">完了</span></button>
-      <button data-tab="prices"><span class="label-long">単価設定</span><span class="label-short">単価</span></button>
-      <button data-tab="director"><span class="label-long">ディレクター</span><span class="label-short">委託</span></button>
+      <div class="tab-group" data-group="work">
+        <span class="tab-group-name">仕事</span>
+        <button data-tab="list"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v11H4zM9 8V5h6v3M4 13h16"/></svg><span>案件</span></button>
+        <button data-tab="work"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3 2"/></svg><span class="label-long">作業枠</span><span class="label-short">作業</span></button>
+        <button data-tab="calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10.5h16M8.5 3.5V7M15.5 3.5V7"/></svg><span>カレンダー</span></button>
+        <button data-tab="done"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM8.3 12.2l2.6 2.6 4.8-5.2"/></svg><span class="label-long">完了済み</span><span class="label-short">完了</span></button>
+        <button data-tab="archive" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5.5h17v13h-17zM10 9v6l5-3z"/></svg><span>配信</span></button>
+      </div>
+      <div class="tab-group" data-group="money">
+        <span class="tab-group-name">お金</span>
+        <button data-tab="billing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 3.5h13v17l-2.2-1.6-2.1 1.6-2.2-1.6-2.2 1.6-2.1-1.6-2.2 1.6zM9 8.5h6M9 12.5h6"/></svg><span>請求</span></button>
+        <button data-tab="quotes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3.5h8l4 4v13H6zM14 3.5v4h4M9 12h6M9 16h4"/></svg><span>見積</span></button>
+        <button data-tab="director"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 4.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM3 20c0-3.6 2.9-5.5 6.5-5.5 1.2 0 2.3.2 3.2.6M14.5 18h6.5M18.5 15.5 21 18l-2.5 2.5"/></svg><span class="label-long">ディレクター</span><span class="label-short">委託</span></button>
+      </div>
+      <div class="tab-group" data-group="master">
+        <span class="tab-group-name">登録</span>
+        <button data-tab="clients"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM2.5 20c0-3.3 2.9-5 6.5-5s6.5 1.7 6.5 5M16 5.3a3.5 3.5 0 0 1 0 6.4M18 15.4c2.1.7 3.5 2.2 3.5 4.6"/></svg><span>クライアント</span></button>
+        <button data-tab="prices"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h8l8.5 8.5-8 8L4 12zM8.2 8.2h.1"/></svg><span class="label-long">単価設定</span><span class="label-short">単価</span></button>
+      </div>
     </nav>
+    <!-- 「左に縦のメニュー」の時の、スマホの下のまとまり（js/app.js の applyTabs が中を作る） -->
+    <nav class="tab-groups" id="tab-groups" aria-label="タブのまとまり"></nav>
     <div class="header-tools">
       <button class="sync-btn" id="btn-sync" hidden></button>
       <button class="ghost icon-btn private-btn" id="btn-private" aria-pressed="false">
@@ -742,6 +757,13 @@
           <div class="segmented theme-seg width-seg" id="width-seg">
             <button data-width-pref="wide">広い</button>
             <button data-width-pref="narrow">まん中</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <div class="set-text">タブの形<small>「左に縦」は、仕事・お金・登録の見出しで分けて左に並べます。スマホでは下が 3 つのまとまりになり、中のタブは上に出ます（この端末だけ）</small></div>
+          <div class="segmented theme-seg width-seg" id="tab-style-seg">
+            <button data-tab-style="top">横に並べる</button>
+            <button data-tab-style="side">左に縦</button>
           </div>
         </div>
         <div class="set-row">

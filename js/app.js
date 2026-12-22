@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.55.0';
+const APP_VERSION = '0.56.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -528,9 +528,46 @@ function applyTabs() {
   for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('tab-off', off.has(b.dataset.tab));
   $('tab-picks').innerHTML = usable.map((b) => {
     const on = !off.has(b.dataset.tab);
-    const name = (b.querySelector('.label-long') ?? b).textContent;
+    const name = (b.querySelector('.label-long') ?? b).textContent.trim();
     return `<button type="button" class="tab-pick" data-tab-pick="${b.dataset.tab}" aria-pressed="${on}">${on ? '✓ ' : ''}${esc(name)}</button>`;
   }).join('');
+  renderTabGroups();
+}
+
+// ---------- タブの形（横に並べる／左に縦のメニュー。0.56.0） ----------
+
+// まとまりごとに最後に開いたタブ。スマホの下のまとまりを押した時に、そこへ戻る
+const lastTabOf = {};
+const groupTabs = (g) => { const shown = new Set(shownTabs()); return [...g.querySelectorAll('button')].map((b) => b.dataset.tab).filter((t) => shown.has(t)); };
+
+function renderTabGroups() {
+  $('tab-groups').innerHTML = [...$('tabs').querySelectorAll('.tab-group')].filter((g) => groupTabs(g).length).map((g) => {
+    const on = groupTabs(g).includes(state.tab);
+    const icon = g.querySelector('button svg').outerHTML;
+    return `<button type="button" data-tab-group="${g.dataset.group}" class="${on ? 'active' : ''}"${on ? ' aria-current="true"' : ''}>${icon}<span>${g.querySelector('.tab-group-name').textContent}</span></button>`;
+  }).join('');
+}
+
+function openTabGroup(key) {
+  const tabs = groupTabs($('tabs').querySelector(`[data-group="${key}"]`));
+  if (tabs.length) setTab(tabs.includes(lastTabOf[key]) ? lastTabOf[key] : tabs[0]);
+}
+
+// 横に送るタブで、開いているタブが端に隠れないようにする
+function revealActiveTab() {
+  const nav = $('tabs');
+  const b = nav.querySelector('button.active');
+  if (!b || nav.scrollWidth <= nav.clientWidth) return;
+  nav.scrollLeft += b.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - b.offsetWidth) / 2;
+}
+
+// 最初の決定は画面の幅と同じく index.html の先頭。見た目は style.css の data-tabs で変わる
+function applyTabStyle() {
+  const side = prefGet('tabStyle', 'top') === 'side';
+  document.documentElement.dataset.tabs = side ? 'side' : 'top';
+  for (const b of $('tab-style-seg').querySelectorAll('button')) b.classList.toggle('active', (b.dataset.tabStyle === 'side') === side);
+  revealActiveTab();
+  window.dispatchEvent(new Event('resize')); // 中身の幅が変わるので、時間線などを描き直す
 }
 
 function toggleTabPick(tab) {
@@ -548,7 +585,13 @@ function setTab(tab) {
   state.tab = tab;
   prefSet('tab', tab);
   if (tab !== 'archive') Archive.stopPreview();
-  for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('active', b.dataset.tab === tab);
+  for (const b of $('tabs').querySelectorAll('button')) {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('active', on);
+    if (on) { b.setAttribute('aria-current', 'page'); lastTabOf[b.closest('.tab-group').dataset.group] = tab; } else b.removeAttribute('aria-current');
+  }
+  renderTabGroups();
+  revealActiveTab();
   for (const v of document.querySelectorAll('.view')) v.classList.toggle('active', v.id === `view-${tab}`);
   renderAll();
 }
@@ -2704,6 +2747,10 @@ function bindGlobal() {
     const b = e.target.closest('button[data-tab]');
     if (b) setTab(b.dataset.tab);
   });
+  $('tab-groups').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tab-group]');
+    if (b) openTabGroup(b.dataset.tabGroup);
+  });
   document.addEventListener('click', (e) => {
     const r = e.target.closest('[data-request]');
     if (r) { openRequest(r.dataset.request); return; }
@@ -2858,6 +2905,10 @@ function bindGlobal() {
     const b = e.target.closest('[data-tab-pick]');
     if (b) toggleTabPick(b.dataset.tabPick);
   });
+  $('tab-style-seg').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tab-style]');
+    if (b) { prefSet('tabStyle', b.dataset.tabStyle); applyTabStyle(); }
+  });
   $('width-seg').addEventListener('click', (e) => {
     const b = e.target.closest('[data-width-pref]');
     if (b) { prefSet('viewWidth', b.dataset.widthPref); applyWidth(); }
@@ -2936,6 +2987,7 @@ async function init() {
   $('app-version').textContent = `v${APP_VERSION}`;
   applyTheme();
   applyWidth();
+  applyTabStyle();
   state.showDoneOnCal = prefGet('calShowDone', '0') === '1';
   bindGlobal();
   bindForm();
