@@ -26,6 +26,10 @@
       var tabs = 'top';
       try { tabs = localStorage.getItem('tabStyle') || 'top'; } catch (e) { /* 読めなければ横 */ }
       document.documentElement.dataset.tabs = tabs === 'side' ? 'side' : 'top';
+      // タブの大きさ（normal＝絵と名前 / min＝絵だけ）
+      var size = 'normal';
+      try { size = localStorage.getItem('tabSize') || 'normal'; } catch (e) { /* 読めなければふつう */ }
+      document.documentElement.dataset.tabSize = size === 'min' ? 'min' : 'normal';
     })();
   </script>
 </head>
@@ -771,6 +775,13 @@
           <div class="segmented theme-seg width-seg" id="tab-style-seg">
             <button data-tab-style="top">横に並べる</button>
             <button data-tab-style="side">左に縦</button>
+          </div>
+        </div>
+        <div class="set-row">
+          <div class="set-text">タブの大きさ<small>「最小」は、名前を出さずに絵だけにして、画面を広く使います。「横に並べる」でも「左に縦」でも使えます（この端末だけ）。PC では、絵にマウスを乗せると名前が出ます</small></div>
+          <div class="segmented theme-seg width-seg" id="tab-size-seg">
+            <button data-tab-size-pref="normal">ふつう</button>
+            <button data-tab-size-pref="min">最小</button>
           </div>
         </div>
         <div class="set-row">

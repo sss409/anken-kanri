@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.59.0';
+const APP_VERSION = '0.60.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -521,6 +521,8 @@ function hiddenTabs() {
 const usableTabs = () => [...$('tabs').querySelectorAll('button')].filter((b) => !b.hidden);
 const shownTabs = () => { const off = hiddenTabs(); return usableTabs().map((b) => b.dataset.tab).filter((t) => !off.has(t)); };
 
+const tabName = (b) => (b.querySelector('.label-long') ?? b).textContent.trim();
+
 function applyTabs() {
   let off = hiddenTabs();
   const usable = usableTabs();
@@ -528,7 +530,7 @@ function applyTabs() {
   for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('tab-off', off.has(b.dataset.tab));
   $('tab-picks').innerHTML = usable.map((b) => {
     const on = !off.has(b.dataset.tab);
-    const name = (b.querySelector('.label-long') ?? b).textContent.trim();
+    const name = tabName(b);
     return `<button type="button" class="tab-pick" data-tab-pick="${b.dataset.tab}" aria-pressed="${on}">${on ? '✓ ' : ''}${esc(name)}</button>`;
   }).join('');
   fitTabs();
@@ -593,11 +595,23 @@ function placeTabs() {
 }
 PHONE.addEventListener('change', () => { placeTabs(); fitTabs(); revealActiveTab(); });
 
+// タブの大きさ（ふつう／最小＝絵だけ。0.60.0）。名前は、マウスを乗せた時と読み上げのために残す
+function applyTabSize() {
+  const min = prefGet('tabSize', 'normal') === 'min';
+  document.documentElement.dataset.tabSize = min ? 'min' : 'normal';
+  for (const b of $('tab-size-seg').querySelectorAll('button')) b.classList.toggle('active', (b.dataset.tabSizePref === 'min') === min);
+  for (const b of $('tabs').querySelectorAll('button')) {
+    b.setAttribute('aria-label', tabName(b));
+    if (min) b.title = tabName(b); else b.removeAttribute('title');
+  }
+}
+
 // 最初の決定は画面の幅と同じく index.html の先頭。見た目は style.css の data-tabs で変わる
 function applyTabStyle() {
   const side = prefGet('tabStyle', 'top') === 'side';
   document.documentElement.dataset.tabs = side ? 'side' : 'top';
   for (const b of $('tab-style-seg').querySelectorAll('button')) b.classList.toggle('active', (b.dataset.tabStyle === 'side') === side);
+  applyTabSize();
   placeTabs();
   fitTabs();
   revealActiveTab();
@@ -2953,6 +2967,10 @@ function bindGlobal() {
   $('tab-style-seg').addEventListener('click', (e) => {
     const b = e.target.closest('[data-tab-style]');
     if (b) { prefSet('tabStyle', b.dataset.tabStyle); applyTabStyle(); }
+  });
+  $('tab-size-seg').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tab-size-pref]');
+    if (b) { prefSet('tabSize', b.dataset.tabSizePref); applyTabStyle(); }
   });
   $('width-seg').addEventListener('click', (e) => {
     const b = e.target.closest('[data-width-pref]');

@@ -1,10 +1,11 @@
 // PC での見え方をまとめて測る。画面を変えたら、スマホの mobile_check.js と両方を、公開の前に必ず動かす。
-// 使い方：確認用のサーバー（ポート 8771・見本データだけ）を PC の幅で開き、ページの中で次を実行する。約 30 秒。
+// 使い方：確認用のサーバー（ポート 8771・見本データだけ）を PC の幅で開き、ページの中で次を実行する。約 60 秒。
 //   (0, eval)(await (await fetch('tools/pc_check.js', { cache: 'reload' })).text()); await pcCheck()
 // 同じ画面を枠の中に開き、枠の幅を変えて測る。560・700 は、PC の窓を細くした時。
 (() => {
   const TEST_PORT = '8771';
   const WIDTHS = [560, 700, 900, 1100, 1280, 1600, 1920];
+  const MIN_WIDTHS = [560, 900, 1280]; // タブの大きさ「最小」で測る幅
   const WIDE = 861; // これ以上の幅では、タブを上か左に出す
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const seen = (el) => el.getClientRects().length > 0;
@@ -43,6 +44,14 @@
     return bad;
   }
 
+  // 「最小」で名前が消えて絵だけになり、マウスを乗せた時の名前があるか
+  function checkMin(doc) {
+    const tabs = [...doc.querySelectorAll('#tabs button')].filter(seen);
+    const named = tabs.filter((b) => [...b.querySelectorAll('span')].some(seen));
+    const noTitle = tabs.filter((b) => !b.title || !b.getAttribute('aria-label'));
+    return [...(named.length ? [`名前が出たままのタブが ${named.length} 個`] : []), ...(noTitle.length ? [`乗せても名前が出ないタブが ${noTitle.length} 個`] : [])];
+  }
+
   // 全面で開く物も、一覧と同じ分だけスクロールバーの場所を空けているか（二重に空けても、空けなくても、開いた時に横へずれる）
   function checkLayers(doc, main) {
     const win = doc.defaultView;
@@ -71,13 +80,16 @@
   window.pcCheck = async () => {
     if (location.port !== TEST_PORT) return `見本データの画面（ポート ${TEST_PORT}）でだけ動かす`;
     if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return 'PC の表示（マウス）にしてから動かす';
-    const before = document.documentElement.dataset.tabs;
+    const { tabs: before, tabSize: beforeSize } = document.documentElement.dataset;
     const f = await openFrame();
     const doc = f.contentDocument;
     const report = { 版: doc.getElementById('app-version').textContent, 直す: [] };
-    for (const style of ['top', 'side']) {
+    for (const [style, size] of [['top', 'normal'], ['side', 'normal'], ['top', 'min'], ['side', 'min']]) {
       doc.querySelector(`[data-tab-style="${style}"]`).click();
-      for (const width of WIDTHS) {
+      doc.querySelector(`[data-tab-size-pref="${size}"]`).click();
+      const label = size === 'min' ? `${style}・最小` : style;
+      if (size === 'min') for (const text of checkMin(doc)) report.直す.push(`${label}：${text}`);
+      for (const width of size === 'min' ? MIN_WIDTHS : WIDTHS) {
         f.style.width = `${width}px`;
         await settle(f.contentWindow);
         await wait(50);
@@ -88,12 +100,13 @@
           const over = doc.documentElement.scrollWidth - f.contentWindow.innerWidth;
           const slip = pageWidth(doc) - main;
           const bad = [...checkTabs(doc, width, style), ...(over > 0 ? [`横に ${over}px はみ出す`] : []), ...(slip ? [`スクロールバーの分、中身の幅が ${slip}px 変わる`] : [])];
-          for (const text of bad) report.直す.push(`${style}・幅${width}・${b.dataset.tab}：${text}`);
+          for (const text of bad) report.直す.push(`${label}・幅${width}・${b.dataset.tab}：${text}`);
         }
-        for (const text of checkLayers(doc, main)) report.直す.push(`${style}・幅${width}：${text}`);
+        for (const text of checkLayers(doc, main)) report.直す.push(`${label}・幅${width}：${text}`);
       }
     }
     doc.querySelector(`[data-tab-style="${before}"]`).click();
+    doc.querySelector(`[data-tab-size-pref="${beforeSize}"]`).click();
     f.remove();
     report.結果 = report.直す.length ? `直す所 ${report.直す.length} 件` : '合格';
     return JSON.stringify(report, null, 1);

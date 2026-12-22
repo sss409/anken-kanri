@@ -1,5 +1,5 @@
 // スマホでの使用感をまとめて測る。画面（index.html・style.css・js）を変えたら、公開の前に必ず動かす。
-// 使い方：確認用のサーバー（ポート 8771・見本データだけ）を幅 375 で開き、ページの中で次を実行する。約 30 秒。
+// 使い方：確認用のサーバー（ポート 8771・見本データだけ）を幅 375 で開き、ページの中で次を実行する。約 60 秒。
 //   (0, eval)(await (await fetch('tools/mobile_check.js', { cache: 'reload' })).text()); await mobileCheck()
 // 終わるまで同じ呼び出しの中で待つ（離れると確認用ブラウザーが画面を描かなくなり、測れない）。
 // 進み具合のボタンを実際に押すので、見本データの画面でだけ動く。
@@ -115,25 +115,40 @@
     return [...new Set(small.map((b) => { const r = b.getBoundingClientRect(); return `${nameOf(b)} ${Math.round(r.width)}×${Math.round(r.height)}`; }))];
   }
 
-  async function checkStyle(style, report) {
+  // 「最小」で名前が消えて絵だけになり、名前が読み上げ用に残り、指で押せる大きさがあるか
+  function checkMin() {
+    const bad = [];
+    for (const b of [...nav().querySelectorAll('button')].filter(seen)) {
+      const r = b.getBoundingClientRect();
+      if ([...b.querySelectorAll('span')].some(seen)) bad.push(`${b.dataset.tab} の名前が出たまま`);
+      if (!b.getAttribute('aria-label')) bad.push(`${b.dataset.tab} の読み上げ用の名前がない`);
+      if (r.width < MIN_TAP || r.height < 40) bad.push(`${b.dataset.tab} が小さい（${Math.round(r.width)}×${Math.round(r.height)}）`);
+    }
+    return bad;
+  }
+
+  async function checkStyle(style, size, report) {
     document.querySelector(`[data-tab-style="${style}"]`).click();
-    for (const text of await checkMore()) report.直す.push(`${style}：${text}`);
+    document.querySelector(`[data-tab-size-pref="${size}"]`).click();
+    const label = size === 'min' ? `${style}・最小` : style;
+    for (const text of [...await checkMore(), ...(size === 'min' ? checkMin() : [])]) report.直す.push(`${label}：${text}`);
     for (const tab of [...nav().querySelectorAll('button')].filter(seen).map((b) => b.dataset.tab)) {
       nav().querySelector(`[data-tab="${tab}"]`).click();
       await wait(150);
       const bad = [...checkPlace(), ...checkWidth(), ...checkEdge(), ...await checkScroll(), ...await checkPress()];
-      for (const text of bad) report.直す.push(`${style}・${tab}：${text}`);
-      if (style === 'top') report.小さいボタン[tab] = smallButtons();
+      for (const text of bad) report.直す.push(`${label}・${tab}：${text}`);
+      if (label === 'top') report.小さいボタン[tab] = smallButtons();
     }
   }
 
   window.mobileCheck = async () => {
     if (location.port !== TEST_PORT) return `見本データの画面（ポート ${TEST_PORT}）でだけ動かす`;
     if (innerWidth > 430) return `幅を 375 にしてから動かす（今は ${innerWidth}）`;
-    const before = document.documentElement.dataset.tabs;
+    const { tabs: before, tabSize: beforeSize } = document.documentElement.dataset;
     const report = { 版: document.getElementById('app-version').textContent, 幅: innerWidth, 直す: [], 小さいボタン: {} };
-    for (const style of ['top', 'side']) await checkStyle(style, report);
+    for (const size of ['normal', 'min']) for (const style of ['top', 'side']) await checkStyle(style, size, report);
     document.querySelector(`[data-tab-style="${before}"]`).click();
+    document.querySelector(`[data-tab-size-pref="${beforeSize}"]`).click();
     report.結果 = report.直す.length ? `直す所 ${report.直す.length} 件` : '合格';
     return JSON.stringify(report, null, 1);
   };
