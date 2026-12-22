@@ -93,13 +93,14 @@
       <div class="view-head"><h2>配信の素材</h2><span class="muted" id="ar-server"></span></div>
       <div class="card ar-setup" id="ar-setup" hidden></div>
       <div id="ar-main" hidden>
+        <div class="ar-people" id="ar-people" role="group" aria-label="だれの配信を見るか"></div>
+        <div class="ar-sides" id="ar-sides" role="group" aria-label="プラットフォーム"></div>
         <form class="card ar-search" id="ar-search" autocomplete="off">
-          <select id="ar-q-client" aria-label="クライアントから探す"></select>
+          <span class="muted">ほかのチャンネル</span>
           <select id="ar-platform" aria-label="プラットフォーム"><option value="twitch">Twitch</option><option value="youtube">YouTube</option></select>
           <input id="ar-q" placeholder="チャンネル名・@ID・配信の URL" aria-label="チャンネル名・@ID・配信の URL">
           <button type="submit" class="primary">探す</button>
         </form>
-        <div class="ar-chips" id="ar-chips"></div>
         <div class="ar-cols">
           <div class="card ar-list" id="ar-list" hidden></div>
           <div class="ar-side">

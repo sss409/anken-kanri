@@ -23,6 +23,8 @@ const Archive = (() => {
   const server = { state: 'unknown', version: '', error: '' };
   let channel = null;      // 開いているチャンネル
   let picker = null;       // チャンネルの候補
+  let person = '';         // 選んでいる人（people() の name）
+  let side = '';           // その人の、選んだプラットフォーム
   let searchNote = '';
   let searchNo = 0;
   let scene = null;        // 開いている動画
@@ -175,27 +177,88 @@ const Archive = (() => {
   }
 
   function remember(c) {
-    const list = [{ platform: c.platform, handle: c.handle, name: c.name }, ...recents().filter((r) => !sameChannel(r, c))];
-    prefSet('archiveRecents', JSON.stringify(list.slice(0, 8)));
-    renderChips();
+    const old = recents().find((r) => sameChannel(r, c));
+    const item = { platform: c.platform, handle: c.handle, name: c.name, who: c.who, avatar: c.avatar || old?.avatar || '' };
+    prefSet('archiveRecents', JSON.stringify([item, ...recents().filter((r) => !sameChannel(r, c))].slice(0, 8)));
   }
 
-  // すぐ選べるチャンネル：前に見た物と、YouTube・Twitch のリンクを入れたクライアント
-  function quickChannels() {
-    const list = recents();
-    for (const name of Object.keys(state.settings?.clientLinks ?? {})) {
-      for (const platform of ['twitch', 'youtube']) {
-        const c = { platform, handle: parseSocial(platform, clientLinks(name)[platform]) ?? '', name };
-        const ok = platform === 'twitch' ? c.handle : c.handle.startsWith('@');
-        if (ok && !list.some((r) => sameChannel(r, c))) list.push(c);
-      }
+  const PLATFORMS = { youtube: 'YouTube', twitch: 'Twitch' };
+  const lower = (t) => (t ?? '').trim().toLowerCase();
+
+  // クライアントのリンクから、一覧を開けるチャンネルの ID。YouTube は @ID でないと一覧を取れない
+  function linkedHandle(name, platform) {
+    const handle = parseSocial(platform, clientLinks(name)[platform]) ?? '';
+    return platform === 'twitch' || handle.startsWith('@') ? handle : '';
+  }
+
+  // 最初に選ぶ人：クライアントと、前に見たチャンネル（同じ人の YouTube と Twitch は 1 つにまとめる）
+  function people() {
+    const links = Object.keys(state.settings?.clientLinks ?? {}).filter((n) => Object.keys(PLATFORMS).some((p) => linkedHandle(n, p)));
+    const list = [...new Set([...priceClientNames(), ...links])].map((name) => ({
+      name, avatar: '', youtube: linkedHandle(name, 'youtube'), twitch: linkedHandle(name, 'twitch'),
+    }));
+    const others = [];
+    for (const r of recents()) {
+      const who = r.who || r.name || r.handle;
+      const has = (p) => lower(p[r.platform]) === lower(r.handle) || lower(p.name) === lower(who);
+      let p = list.find(has) ?? others.find(has);
+      if (!p) others.push(p = { name: who, avatar: '', youtube: '', twitch: '' });
+      p[r.platform] ||= r.handle;
+      p.avatar ||= r.avatar || '';
     }
-    return list;
+    return [...list, ...others.sort((a, b) => a.name.localeCompare(b.name, 'ja'))];
   }
 
-  function renderChips() {
-    $('ar-chips').innerHTML = quickChannels().map((c, i) => `<button type="button" class="filter-chip" data-ar="quick" data-i="${i}">
-      <span class="ar-name">${esc(c.name || c.handle)}</span> <small>${c.platform === 'twitch' ? 'Twitch' : 'YouTube'}</small></button>`).join('');
+  const personIcon = (p) => clientIconHtml(p.name, 'ar-face') || (/^https:\/\//.test(p.avatar)
+    ? `<img class="client-icon ar-face" src="${esc(p.avatar)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
+    : `<span class="client-icon ar-face noimg">${esc([...p.name][0] ?? '')}</span>`);
+
+  // 中身が同じなら作り直さない（アイコンのちらつきと、キーボードの位置が外れるのを防ぐ）
+  function setHtml(el, html) {
+    if (el.shownHtml === html) return;
+    el.innerHTML = html;
+    el.shownHtml = html;
+  }
+
+  function markOn(el, isOn) {
+    for (const b of el.querySelectorAll('button')) {
+      b.classList.toggle('active', isOn(b.dataset));
+      b.setAttribute('aria-pressed', isOn(b.dataset));
+    }
+  }
+
+  // 1. 人を選ぶ → 2. その人のプラットフォームを選ぶ
+  function renderPeople() {
+    const list = people();
+    const now = list.find((p) => p.name === person);
+    $('ar-people').hidden = !list.length;
+    setHtml($('ar-people'), list.map((p) => `<button type="button" class="ar-person" data-ar="person" data-who="${esc(p.name)}">
+      ${personIcon(p)}<span class="ar-name">${esc(p.name)}</span></button>`).join(''));
+    markOn($('ar-people'), (d) => d.who === person);
+    $('ar-sides').hidden = !list.length;
+    setHtml($('ar-sides'), now
+      ? `<span class="ar-name">${esc(now.name)}</span>${Object.entries(PLATFORMS).map(([key, label]) => `<button type="button" class="ar-side-btn" data-ar="side" data-side="${key}">${label}${now[key] ? '' : '<small>名前で探す</small>'}</button>`).join('')}`
+      : '<span class="muted">上から選ぶと、ここで YouTube か Twitch を選べます</span>');
+    markOn($('ar-sides'), (d) => d.side === side);
+  }
+
+  function pickPerson(name) {
+    if (name !== person) side = channel?.who === name ? channel.platform : '';
+    person = name;
+    $('ar-q').value = '';
+    renderPeople();
+  }
+
+  // 選んだ人のチャンネルを開く。ID が分かればそのまま、無ければ名前で探す
+  function pickSide(platform) {
+    const p = people().find((x) => x.name === person);
+    if (!p) return;
+    side = platform;
+    $('ar-q').value = '';
+    renderPeople();
+    const who = { who: p.name, client: priceClientNames().includes(p.name) ? p.name : '' };
+    if (p[platform]) openChannel({ platform, handle: p[platform], name: p.name, ...who });
+    else findByName(p.name, platform, ++searchNo, who);
   }
 
   async function search(raw) {
@@ -212,8 +275,8 @@ const Archive = (() => {
     findByName(text, platform, my);
   }
 
-  // client: クライアントを選んで探した時の名前（見つけたチャンネルの名前が違っても、保存先をそのクライアントにする）
-  async function findByName(text, platform, my, client = '') {
+  // from: 人を選んで探した時の { who, client }（見つけたチャンネルの名前が違っても、その人の物として扱う）
+  async function findByName(text, platform, my, from = {}) {
     picker = null;
     channel = null;
     closeScene();
@@ -223,31 +286,12 @@ const Archive = (() => {
       if (searchNo !== my) return; // 待つ間に別の物を探した
       const key = text.toLowerCase();
       const sure = channels.length === 1 ? channels[0] : channels.find((c) => (c.handle || '').replace(/^@/, '').toLowerCase() === key);
-      if (sure) { openChannel({ ...sure, platform, client }); return; }
-      picker = channels.map((c) => ({ ...c, platform, client }));
+      if (sure) { openChannel({ ...sure, platform, ...from }); return; }
+      picker = channels.map((c) => ({ ...c, platform, ...from }));
       note(channels.length ? 'チャンネルを選んでください' : `「${text}」のチャンネルは見つかりませんでした`);
     } catch (e) {
       if (searchNo === my) note(`探せませんでした：${errText(e)}`);
     }
-  }
-
-  // 選んだクライアントのチャンネルを開く。リンクがあればそのまま、無ければ名前で探す
-  function searchClient() {
-    const name = $('ar-q-client').value;
-    const platform = $('ar-platform').value;
-    if (!name) return;
-    $('ar-q').value = '';
-    const handle = parseSocial(platform, clientLinks(name)[platform]) ?? '';
-    // YouTube は @ID でないと一覧を取れない
-    if (platform === 'twitch' ? handle : handle.startsWith('@')) openChannel({ platform, handle, name, client: name });
-    else findByName(name, platform, ++searchNo, name);
-  }
-
-  function renderClientSearch() {
-    const el = $('ar-q-client');
-    if (document.activeElement === el) return;
-    const now = el.value;
-    el.innerHTML = `<option value="">クライアントから探す</option>${priceClientNames().map((n) => `<option ${n === now ? 'selected' : ''}>${esc(n)}</option>`).join('')}`;
   }
 
   function note(text) {
@@ -261,12 +305,16 @@ const Archive = (() => {
     searchNote = '';
     closeScene();
     channel = {
-      platform: c.platform, handle: c.handle, name: c.name || c.handle, client: c.client || '',
+      platform: c.platform, handle: c.handle, name: c.name || c.handle, client: c.client || '', avatar: c.avatar || '',
       videos: [], end: false, loading: false, error: '', tab: 'videos', clips: null, period: '168', from: '', to: '',
     };
     $('ar-platform').value = c.platform;
-    $('ar-q-client').value = channel.client;
+    channel.who = c.who || people().find((p) => lower(p[c.platform]) === lower(c.handle))?.name || channel.name;
     remember(channel);
+    person = people().find((p) => lower(p[c.platform]) === lower(c.handle) || lower(p.name) === lower(channel.who))?.name ?? '';
+    channel.who = person;
+    side = c.platform;
+    renderPeople();
     setAutoClient(channel);
     loadVideos();
   }
@@ -821,7 +869,8 @@ const Archive = (() => {
     start: startServer,
     kind: ({ b }) => { prefSet('archiveKind', b.dataset.kind); renderSaveDir(); },
     'pick-dir': pickDir,
-    quick: ({ i }) => openChannel(quickChannels()[i]),
+    person: ({ b }) => pickPerson(b.dataset.who),
+    side: ({ b }) => pickSide(b.dataset.side),
     pick: ({ i }) => openChannel(picker[i]),
     tab: ({ b }) => {
       channel.tab = b.dataset.tab;
@@ -899,9 +948,6 @@ const Archive = (() => {
       prefSet('archiveSplit', t.checked ? '1' : '0');
     } else if (t.id === 'ar-platform') {
       prefSet('archivePlatform', t.value);
-      searchClient();
-    } else if (t.id === 'ar-q-client') {
-      searchClient();
     } else if (t.id === 'ar-period') {
       channel.period = t.value;
       if (t.value === 'custom' && !channel.from) { channel.from = addDays(todayStr(), -7); channel.to = todayStr(); }
@@ -914,7 +960,7 @@ const Archive = (() => {
 
   // 手で打っている間は欄を書き換えず、線と長さだけ直す
   function onInput({ target: t }) {
-    if (t.id === 'ar-q') $('ar-q-client').value = ''; // 文字で探す時は、クライアントの選択を外す
+    if (t.id === 'ar-q' && person) { person = side = ''; renderPeople(); } // 文字で探す時は、人の選択を外す
     if (t.id !== 'ar-start' && t.id !== 'ar-end') return;
     scene.start = C.parseTime($('ar-start').value);
     scene.end = C.parseTime($('ar-end').value);
@@ -929,13 +975,12 @@ const Archive = (() => {
     view.addEventListener('click', onClick);
     view.addEventListener('change', onChange);
     view.addEventListener('input', onInput);
-    $('ar-search').addEventListener('submit', (e) => { e.preventDefault(); if ($('ar-q-client').value) searchClient(); else search($('ar-q').value); });
+    $('ar-search').addEventListener('submit', (e) => { e.preventDefault(); search($('ar-q').value); });
   }
 
   // タブを開いた時と、データが変わった時に呼ばれる（打っている欄は作り直さない）
   function render() {
-    renderChips();
-    renderClientSearch();
+    renderPeople();
     renderSaveDir();
     ready();
   }

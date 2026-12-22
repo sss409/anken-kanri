@@ -1457,10 +1457,21 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .ar-setup { padding: 20px; display: grid; gap: 10px; max-width: 640px; }
 .ar-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ar-warn { color: var(--danger); }
-.ar-search { display: flex; gap: 8px; padding: 12px; }
+/* 1. アイコンと名前で人を選ぶ → 2. プラットフォームを選ぶ（2 の行はいつも同じ高さにして、下がずれないようにする） */
+.ar-people { display: flex; flex-wrap: wrap; gap: 8px; }
+.ar-person { display: inline-flex; align-items: center; gap: 8px; max-width: 240px; padding: 5px 14px 5px 6px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 14px; }
+.ar-person .ar-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.client-icon.ar-face { width: 36px; height: 36px; }
+.ar-person.active, .ar-side-btn.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+@media (hover: hover) { .ar-person:hover, .ar-side-btn:hover { border-color: var(--accent); } }
+.ar-sides { display: flex; align-items: center; gap: 8px; height: 40px; margin: 10px 0; font-size: 14px; }
+.ar-sides .ar-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.ar-side-btn { flex: none; height: 38px; padding: 0 18px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 14px; }
+.ar-side-btn small { margin-left: 6px; color: var(--muted); font-weight: normal; }
+.ar-search { display: flex; align-items: center; gap: 8px; padding: 12px; margin-bottom: 14px; }
+.ar-search > span { flex: none; font-size: 13px; }
 .ar-search select { width: auto; flex: none; max-width: 240px; }
 .ar-search input { flex: 1; min-width: 0; }
-.ar-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
 /* 一覧・動画の中・プレビューと保存先。一覧は中で動かし、プレビューをいつも見える所に置く */
 .ar-cols { display: grid; grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr); grid-template-rows: auto 1fr; grid-template-areas: "list side" "list detail"; gap: 14px; align-items: start; }
 .ar-list { grid-area: list; }
@@ -1544,7 +1555,7 @@ button.ar-row.active { background: var(--accent-soft); }
 .ar-job-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ar-job.error .muted { color: var(--danger); }
 .ar-job.done .muted { color: var(--done); }
-html.private #view-archive :is(#ar-client, #ar-q-client, .ar-name, .ar-thumb, .ar-avatar, #ar-dir) { filter: blur(7px); }
+html.private #view-archive :is(#ar-client, .ar-name, .ar-thumb, .ar-avatar, #ar-dir) { filter: blur(7px); }
 html.private #view-archive :is(#ar-dir, #ar-q) { -webkit-text-security: disc; }
 @media (max-width: 900px) { .ar-cols, .ar-cols:has(> .ar-list[hidden]) { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "list" "side" "detail"; } .ar-search { flex-wrap: wrap; } }
 #view-archive :is(input:not([type="checkbox"]), select) { border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; background: var(--surface-2); color: var(--text); font-size: 14px; font-weight: normal; }
