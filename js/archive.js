@@ -237,8 +237,8 @@ const Archive = (() => {
     markOn($('ar-people'), (d) => d.who === person);
     $('ar-sides').hidden = !list.length;
     setHtml($('ar-sides'), now
-      ? `<span class="ar-name">${esc(now.name)}</span>${Object.entries(PLATFORMS).map(([key, label]) => `<button type="button" class="ar-side-btn" data-ar="side" data-side="${key}">${label}${now[key] ? '' : '<small>名前で探す</small>'}</button>`).join('')}`
-      : '<span class="muted">上から選ぶと、ここで YouTube か Twitch を選べます</span>');
+      ? `${personIcon(now)}<span class="ar-name">${esc(now.name)}</span>${Object.entries(PLATFORMS).map(([key, label]) => `<button type="button" class="ar-side-btn" data-ar="side" data-side="${key}">${label}${now[key] ? '' : '<small>名前で探す</small>'}</button>`).join('')}`
+      : '<span class="muted">左から選ぶと、ここで YouTube か Twitch を選べます</span>');
     markOn($('ar-sides'), (d) => d.side === side);
   }
 
@@ -247,6 +247,7 @@ const Archive = (() => {
     person = name;
     $('ar-q').value = '';
     renderPeople();
+    $('ar-sides').scrollIntoView({ block: 'nearest' }); // 下まで送っていても、次に押すボタンを見せる
   }
 
   // 選んだ人のチャンネルを開く。ID が分かればそのまま、無ければ名前で探す
@@ -370,8 +371,10 @@ const Archive = (() => {
 
   // ---------- 左：一覧 ----------
 
+  // Twitch の配信のサムネイルは小さい物が返るので、大きく見せてもぼけない大きさの方を使う
+  const sharp = (src) => src.replace(/(\/\/static-cdn\.jtvnw\.net\/cf_vods\/.*)-320x180\./, '$1-640x360.');
   const img = (src, cls) => (/^https:\/\//.test(src || '')
-    ? `<img class="${cls}" src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="${cls}"></span>`);
+    ? `<img class="${cls}" src="${esc(sharp(src))}" alt="" loading="lazy" referrerpolicy="no-referrer">` : `<span class="${cls}"></span>`);
   const moreButton = (total, shown, act) => (total > shown
     ? `<button type="button" class="ar-more" data-ar="${act}">さらに表示（残り ${(total - shown).toLocaleString()} 件）</button>` : '');
   const dots = (...list) => list.filter(Boolean).map(esc).join('・');
@@ -399,10 +402,11 @@ const Archive = (() => {
     const rows = c.videos.map((v, i) => `<button type="button" class="ar-row ${scene?.url === videoUrl(c, v) ? 'active' : ''}" data-ar="video" data-i="${i}">
       ${img(v.thumbnail, 'ar-thumb')}<span class="ar-row-text"><b class="ar-name">${esc(v.title)}</b>
       <span class="muted">${dots(C.formatDay(v.date), v.duration ? C.formatTime(v.duration) : '')}</span></span></button>`).join('');
-    if (c.loading) return `${rows}<p class="muted ar-note">配信を取っています…</p>`;
-    if (c.error) return `${rows}<p class="ar-warn ar-note">配信を取れませんでした：${esc(c.error)}</p>${more('もう一度')}`;
+    const cards = `<div class="ar-rows ar-videos">${rows}</div>`;
+    if (c.loading) return `${cards}<p class="muted ar-note">配信を取っています…</p>`;
+    if (c.error) return `${cards}<p class="ar-warn ar-note">配信を取れませんでした：${esc(c.error)}</p>${more('もう一度')}`;
     if (!c.videos.length) return '<p class="muted ar-note">配信のアーカイブはありません</p>';
-    return `<div class="ar-rows">${rows}</div>${c.end ? '' : more('さらに表示')}`;
+    return `${cards}${c.end ? '' : more('さらに表示')}`;
   }
 
   function channelClipsHtml(c) {
@@ -414,7 +418,7 @@ const Archive = (() => {
       ${opt('24', '24 時間以内')}${opt('168', '7 日以内')}${opt('720', '30 日以内')}${opt('custom', '日付を指定')}</select>${custom}</div>
       ${sortHtml(['new', 'old', 'views'], channelSort())}
       <p class="muted ar-note">${esc(c.clips.note)}</p>
-      <div class="ar-rows">${list.slice(0, c.clips.shown).map((k) => clipRow(k, true)).join('')}</div>${moreButton(c.clips.list.length, c.clips.shown, 'more-clips')}`;
+      <div class="ar-rows ar-clips">${list.slice(0, c.clips.shown).map((k) => clipRow(k, true)).join('')}</div>${moreButton(c.clips.list.length, c.clips.shown, 'more-clips')}`;
   }
 
   // 並び順は、チャンネルのクリップと配信の中のクリップで別々に覚える
@@ -465,7 +469,10 @@ const Archive = (() => {
     $('ar-detail').innerHTML = '';
   }
 
+  let listY = 0; // 配信を開く前に、一覧のどこを見ていたか
+
   function openScene(v, range) {
+    if (!scene) listY = scrollY;
     stopHighlights();
     const twitch = v.platform === 'twitch';
     const s = {
@@ -501,10 +508,21 @@ const Archive = (() => {
     renderSceneList();
     if (range) setPick(range);
     if (channel?.tab === 'videos') renderList();
+    showActive();
     setAutoClient({ platform: s.platform, handle: v.handle, name: s.channel });
     $('ar-detail').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     loadInfo(s);
     if (twitch) loadSceneClips(s);
+  }
+
+  // 細くなった一覧の中で、開いた配信が見える所まで送る
+  function showActive() {
+    const box = $('ar-list');
+    const row = box.querySelector('.ar-row.active');
+    if (!row) return;
+    const r = row.getBoundingClientRect();
+    const b = box.getBoundingClientRect();
+    if (r.top < b.top || r.bottom > b.bottom) box.scrollTop += r.top - b.top - 12;
   }
 
   async function loadInfo(s) {
@@ -543,7 +561,7 @@ const Archive = (() => {
   function renderHead() {
     const s = scene;
     const text = s.description.toLowerCase();
-    $('ar-head').innerHTML = `<div class="ar-head">${img(s.thumbnail, 'ar-thumb big')}<div class="ar-head-text">
+    $('ar-head').innerHTML = `${channel ? '<button type="button" class="ar-back" data-ar="back">← 一覧に戻る</button>' : ''}<div class="ar-head">${img(s.thumbnail, 'ar-thumb big')}<div class="ar-head-text">
       <h3 class="ar-name">${esc(s.title || (s.infoError ? s.url : '読み込んでいます…'))}</h3>
       <p class="muted">${dots(C.formatDay(s.date), s.duration ? C.formatTime(s.duration) : '')}</p>
       <div class="ar-btns"><button type="button" data-ar="play-scene">▶ プレビュー</button><button type="button" data-ar="save-all">全部を保存</button>
@@ -889,6 +907,7 @@ const Archive = (() => {
     'play-range': () => previewScene(C.parseTime($('ar-start').value) ?? 0),
     'peak-play': ({ i }) => previewScene(scene.highlights.peaks[i].start),
     stop: stopPreview,
+    back: () => { closeScene(); renderList(); scrollTo(0, listY); },
     sort: ({ b }) => {
       if (b.closest('#ar-detail')) { prefSet('archiveSceneSort', b.dataset.sort); scene.shown = LIST_STEP; renderSceneList(); return; }
       prefSet('archiveSort', b.dataset.sort);

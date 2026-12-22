@@ -64,7 +64,7 @@ body {
 @media screen {
   html,
   .project-form, .page-view, .invoice-view, .pd-head, .pd-foot, .pd-body, .info-body,
-  .timeline, .ar-list, .ar-side, #ar-jobs, .publish-videos, .trash-list, .link-log, #iv-pick-list { scrollbar-gutter: stable; }
+  .timeline, .ar-people, .ar-list, .ar-side, #ar-jobs, .publish-videos, .trash-list, .link-log, #iv-pick-list { scrollbar-gutter: stable; }
   /* 全面で開く物は、自分の中に同じ分を空ける。後ろの一覧の分と二重にしない */
   html:has(body.sheet-open, body.page-open, body.invoice-open, .project-detail[open]) { scrollbar-gutter: auto; }
   body:has(.project-detail[open]) { overflow: hidden; }
@@ -1457,36 +1457,63 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .ar-setup { padding: 20px; display: grid; gap: 10px; max-width: 640px; }
 .ar-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ar-warn { color: var(--danger); }
-/* 1. アイコンと名前で人を選ぶ → 2. プラットフォームを選ぶ（2 の行はいつも同じ高さにして、下がずれないようにする） */
-/* 同じ大きさの枠に、アイコンを上・名前を下に置く。名前の長さや人数が違っても縦横がそろう */
-.ar-people { display: grid; grid-template-columns: repeat(auto-fill, 104px); grid-auto-rows: 1fr; gap: 8px; }
-.ar-person { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 6px; min-width: 0; padding: 10px 6px 8px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 12px; line-height: 1.35; white-space: normal; }
-.ar-person .ar-name { width: 100%; text-align: center; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.client-icon.ar-face { width: 52px; height: 52px; }
-.client-icon.ar-face.noimg { font-size: 20px; border-style: solid; }
-.ar-person.active, .ar-side-btn.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
-@media (hover: hover) { .ar-person:hover, .ar-side-btn:hover { border-color: var(--accent); } }
-.ar-sides { display: flex; align-items: center; gap: 8px; height: 40px; margin: 10px 0; font-size: 14px; }
-.ar-sides .ar-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+/* 左：人の一覧（アイコンと名前）。右：プラットフォームと配信。左は画面に残し、配信を見ながら別の人に替えられる */
+#ar-main { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 16px; align-items: start; }
+#ar-main:has(> .ar-people[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.ar-people { display: grid; gap: 2px; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); position: sticky; top: 70px; max-height: calc(100dvh - 84px); overflow-y: auto; }
+.ar-person { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 50px; padding: 6px 8px; border-radius: 8px; border: 1px solid transparent; background: none; color: var(--text); font-size: 13px; line-height: 1.35; text-align: left; white-space: normal; }
+.ar-person .ar-name { flex: 1; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.client-icon.ar-face { width: 36px; height: 36px; flex: none; }
+.client-icon.ar-face.noimg { font-size: 15px; border-style: solid; }
+.ar-person.active, .ar-side-btn.active { border-color: var(--accent); background: var(--accent-soft); }
+.ar-person.active { font-weight: 700; }
+@media (hover: hover) { .ar-person:not(.active):hover { background: var(--surface-2); } .ar-side-btn:hover { border-color: var(--accent); } }
+/* PC の細い窓：左はアイコンの下に小さい名前 */
+@media (max-width: 760px) {
+  #ar-main { grid-template-columns: 92px minmax(0, 1fr); gap: 10px; }
+  .ar-person { flex-direction: column; gap: 4px; padding: 6px 2px; font-size: 11px; text-align: center; }
+  .ar-person .ar-name { flex: none; width: 100%; }
+}
+.ar-body { container: ar-body / inline-size; min-width: 0; }
+/* いつも同じ高さにして、人を選んでも下がずれないようにする */
+.ar-sides { display: flex; align-items: center; gap: 8px; height: 48px; margin-bottom: 10px; font-size: 16px; }
+.ar-sides .client-icon.ar-face { width: 44px; height: 44px; }
+.ar-sides .ar-name { min-width: 0; margin-right: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
 .ar-side-btn { flex: none; height: 38px; padding: 0 18px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 14px; }
 .ar-side-btn small { margin-left: 6px; color: var(--muted); font-weight: normal; }
+@container ar-body (max-width: 560px) { .ar-side-btn { padding: 0 10px; } .ar-side-btn small { display: none; } }
 .ar-search { display: flex; align-items: center; gap: 8px; padding: 12px; margin-bottom: 14px; }
 .ar-search > span { flex: none; font-size: 13px; }
 .ar-search select { width: auto; flex: none; max-width: 240px; }
 .ar-search input { flex: 1; min-width: 0; }
-/* 一覧・動画の中・プレビューと保存先。一覧は中で動かし、プレビューをいつも見える所に置く */
-.ar-cols { display: grid; grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr); grid-template-rows: auto 1fr; grid-template-areas: "list side" "list detail"; gap: 14px; align-items: start; }
+/* 選ぶ間は配信を大きく並べ、開いたら「細い一覧・動画の中・大きいプレビュー」にする。割り方は窓でなく右の欄の幅で決める */
+.ar-cols { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "list" "side" "detail"; gap: 14px; align-items: start; }
+.ar-cols:has(> .ar-detail:not([hidden])) { grid-template-areas: "side" "detail" "list"; }
 .ar-list { grid-area: list; }
 .ar-side { grid-area: side; }
 .ar-detail { grid-area: detail; }
-.ar-cols:has(> .ar-list[hidden]) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "side" "detail"; }
-@media (min-width: 901px) { .ar-list { position: sticky; top: 70px; max-height: calc(100dvh - 84px); overflow-y: auto; } }
-@media (min-width: 1500px) {
-  :where(html:not([data-width="narrow"])) .ar-cols { grid-template-columns: minmax(340px, 1fr) minmax(0, 1.4fr) minmax(420px, 1.1fr); grid-template-rows: auto; grid-template-areas: "list detail side"; }
-  :where(html:not([data-width="narrow"])) .ar-cols:has(> .ar-detail[hidden]) { grid-template-columns: minmax(0, 2fr) minmax(420px, 1fr); grid-template-areas: "list side"; }
-  :where(html:not([data-width="narrow"])) .ar-cols:has(> .ar-list[hidden]) { grid-template-columns: minmax(0, 2fr) minmax(420px, 1fr); grid-template-areas: "detail side"; }
-  :where(html:not([data-width="narrow"])) .ar-side { position: sticky; top: 70px; max-height: calc(100dvh - 84px); overflow-y: auto; }
+.ar-detail, .ar-player, .ar-sides { scroll-margin-top: 74px; }
+/* 配信を選んでいる間、保存の欄は要らないので出さず、その幅も配信に使う（保存中の物がある時は出す） */
+.ar-cols:has(> .ar-detail[hidden]):has(.ar-videos):has(#ar-player[hidden]):has(#ar-jobs:empty) > .ar-side { display: none; }
+@container ar-body (min-width: 760px) {
+  .ar-cols:has(> .ar-detail[hidden]):has(.ar-clips, #ar-player:not([hidden]), #ar-jobs:not(:empty)):not(:has(> .ar-list[hidden])) { grid-template-columns: minmax(0, 1.2fr) minmax(340px, 1fr); grid-template-areas: "list side"; }
+  .ar-cols:has(> .ar-detail:not([hidden])):not(:has(> .ar-list[hidden])) { grid-template-columns: 256px minmax(0, 1fr); grid-template-rows: auto 1fr; grid-template-areas: "list side" "list detail"; }
+  .ar-cols:has(> .ar-detail:not([hidden])) > .ar-list { position: sticky; top: 70px; max-height: calc(100dvh - 84px); overflow-y: auto; }
+  .ar-cols:has(> .ar-detail[hidden]) > .ar-side { position: sticky; top: 70px; max-height: calc(100dvh - 84px); overflow-y: auto; }
 }
+@container ar-body (min-width: 1240px) {
+  .ar-cols { --ar-card: 320px; }
+  .ar-cols:has(> .ar-detail:not([hidden])):not(:has(> .ar-list[hidden])) { grid-template-columns: 290px minmax(0, 1fr) minmax(0, 1.35fr); grid-template-rows: auto; grid-template-areas: "list detail side"; }
+  .ar-cols:has(> .ar-detail:not([hidden])):has(> .ar-list[hidden]) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); grid-template-areas: "detail side"; }
+  .ar-cols > .ar-side { position: sticky; top: 70px; max-height: calc(100dvh - 84px); overflow-y: auto; }
+}
+/* 配信とクリップのカード：サムネイルを大きく上に、題名を下に */
+.ar-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--ar-card, 250px)), 1fr)); gap: 14px; }
+.ar-list .ar-rows .ar-row { flex-direction: column; gap: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 12px; }
+.ar-list .ar-rows button.ar-row.active { border-color: var(--accent); }
+.ar-list .ar-rows :is(.ar-thumb, .ar-play) { width: 100%; }
+.ar-list .ar-rows .ar-row-text { flex: none; width: 100%; font-size: 14px; }
+.ar-list .ar-rows .ar-play::after { width: 46px; height: 46px; font-size: 17px; line-height: 46px; }
 .ar-player { padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .ar-player-head { display: flex; align-items: center; gap: 8px; }
 .ar-player-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1522,7 +1549,7 @@ button.ar-row.active { background: var(--accent-soft); }
 @media (hover: hover) { .ar-row-text a:hover { text-decoration: underline; } }
 .ar-row-text .muted { font-size: 12px; }
 .ar-thumb { width: 112px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; background: var(--surface-2); flex: none; align-self: flex-start; }
-.ar-thumb.big { width: 160px; }
+.ar-thumb.big { width: clamp(160px, 42%, 340px); }
 .ar-avatar { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; background: var(--surface-2); flex: none; }
 .ar-more { width: 100%; margin-top: 8px; }
 .ar-period { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -1559,7 +1586,7 @@ button.ar-row.active { background: var(--accent-soft); }
 .ar-job.done .muted { color: var(--done); }
 html.private #view-archive :is(#ar-client, .ar-name, .ar-thumb, .ar-avatar, #ar-dir) { filter: blur(7px); }
 html.private #view-archive :is(#ar-dir, #ar-q) { -webkit-text-security: disc; }
-@media (max-width: 900px) { .ar-cols, .ar-cols:has(> .ar-list[hidden]) { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; grid-template-areas: "list" "side" "detail"; } .ar-search { flex-wrap: wrap; } }
+@media (max-width: 900px) { .ar-search { flex-wrap: wrap; } }
 #view-archive :is(input:not([type="checkbox"]), select) { border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; background: var(--surface-2); color: var(--text); font-size: 14px; font-weight: normal; }
 #view-archive :is(input, select):focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
 
