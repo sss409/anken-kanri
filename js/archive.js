@@ -1057,6 +1057,7 @@ const Archive = (() => {
   function init() {
     // 動画を取るのは PC の仕事なので、ほかの端末ではタブを出さない
     $('tabs').querySelector('[data-tab="archive"]').hidden = !canOpenLocal();
+    $('yt-section').hidden = !canOpenLocal();
     $('ar-platform').value = prefGet('archivePlatform', 'twitch');
     const view = $('view-archive');
     view.addEventListener('click', onClick);

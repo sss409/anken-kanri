@@ -177,7 +177,8 @@ const ArchiveCore = (() => {
       return "https://player.twitch.tv/?video=" + id + parent + "&autoplay=true&muted=false&time="
         + Math.floor(t / 3600) + "h" + Math.floor(t % 3600 / 60) + "m" + t % 60 + "s";
     }
-    return "https://www.youtube-nocookie.com/embed/" + id + "?autoplay=1&enablejsapi=1&start=" + t;
+    // youtube-nocookie.com だと YouTube のログインが届かず、Premium でも広告が出る
+    return "https://www.youtube.com/embed/" + id + "?autoplay=1&enablejsapi=1&start=" + t;
   }
 
   return { sortClips, embedUrl, parseTime, parseClock, playerTime, formatTime, checkRange, widen, pickOnLine, downsample, parseDay, periodRange, isOlderVersion, parseUrl, saveFolder, isFolderPath, formatDay };
