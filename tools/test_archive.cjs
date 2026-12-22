@@ -104,7 +104,14 @@ eq(C.sortClips(null, 'new'), []);
 // プレビューの URL
 eq(C.embedUrl({ platform: 'twitch', kind: 'clip', id: 'Abc-1' }, 0, 'example.com'), 'https://clips.twitch.tv/embed?clip=Abc-1&parent=example.com&autoplay=true&muted=false');
 eq(C.embedUrl({ platform: 'twitch', kind: 'video', id: '123' }, 3725, 'example.com'), 'https://player.twitch.tv/?video=123&parent=example.com&autoplay=true&muted=false&time=1h2m5s');
-eq(C.embedUrl({ platform: 'youtube', kind: 'video', id: 'abc' }, 61.9, 'example.com'), 'https://www.youtube-nocookie.com/embed/abc?autoplay=1&start=61');
+eq(C.embedUrl({ platform: 'youtube', kind: 'video', id: 'abc' }, 61.9, 'example.com'), 'https://www.youtube-nocookie.com/embed/abc?autoplay=1&enablejsapi=1&start=61');
+// 手で打つ欄：":" なしの数字は時計の並び
+for (const [t, sec] of [['12345', 5025], ['012345', 5025], ['2345', 1425], ['130', 90], ['45', 45], ['1:30', 90], ['１２３４５', 5025], ['175', 175], ['', null], ['abc', null]]) eq(C.parseClock(t), sec);
+// 再生画面から届く今の位置
+eq(C.playerTime('{"event":"infoDelivery","info":{"currentTime":62.8}}'), 62.8);
+eq(C.playerTime({ namespace: 'twitch-embed-player-proxy', eventName: 'UPDATE_STATE', params: { currentTime: 125 } }), 125);
+eq(C.playerTime('{"event":"infoDelivery","info":{"volume":1}}'), null);
+eq(C.playerTime('x'), null);
 
 // クライアントのリンク（js/app.js の parseSocial。関数の所だけ取り出して動かす）
 const app = fs.readFileSync(path.join(__dirname, '../js/app.js'), 'utf8').replace(/\r\n/g, '\n');

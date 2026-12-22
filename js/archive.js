@@ -10,6 +10,7 @@ const Archive = (() => {
   const DEFAULT_DIR = 'E:\\Video\\downloads';
   const LIST_STEP = 30;                  // 一度に並べる数（クリップは 1,000 件を超える事がある）
   const PAGE = 10;                       // 配信の一覧を一度に取る数
+  const END_LEAD = 5;                    // 終了の確認で、何秒前から再生するか
   const CLIP_PAD = 10;                   // クリップから範囲を入れる時に前後へ足す秒
   const GRAPH_BARS = 120;
   const MAX_HEIGHT = 1080;
@@ -32,6 +33,7 @@ const Archive = (() => {
   let jobSeq = 0;
   let running = false;
   let hlTimer = null;
+  let nowAt = null;        // 開いている配信のプレビューの、今の再生位置（秒）。届いていない間は null
   let autoClient = null;   // 開いたチャンネルから自動で選んだクライアント（手で選んだ物は prefs の archiveClient）
 
   const base = () => `http://localhost:${Number(prefGet('archivePort', '')) || 8098}`;
@@ -463,10 +465,9 @@ const Archive = (() => {
   // 別のチャンネルを探したら、前の配信の中身とプレビューは片付ける
   function closeScene() {
     stopHighlights();
-    stopPreview();
     scene = null;
-    $('ar-detail').hidden = true;
-    $('ar-detail').innerHTML = '';
+    stopPreview();
+    for (const id of ['ar-detail', 'ar-head', 'ar-cut']) { $(id).hidden = true; $(id).innerHTML = ''; }
   }
 
   let listY = 0; // 配信を開く前に、一覧のどこを見ていたか
@@ -482,27 +483,12 @@ const Archive = (() => {
       tab: twitch ? 'clips' : 'peaks', shown: LIST_STEP, start: null, end: null,
     };
     scene = s;
-    $('ar-detail').hidden = false;
+    for (const id of ['ar-detail', 'ar-head', 'ar-cut']) $(id).hidden = false;
     // 打っている欄が消えないよう、骨組みは開いた時だけ作り、あとは部分ごとに描き直す
-    $('ar-detail').innerHTML = `<div id="ar-head"></div>
-      <div id="ar-line-area" hidden>
-        <div class="ar-line" id="ar-line" title="押した所が開始、もう一度押した所が終了になります">
-          <div id="ar-line-graph"></div><div id="ar-line-clips"></div><div id="ar-line-chapters"></div><div id="ar-line-range" hidden></div></div>
-        <div class="ar-line-labels muted"><span>0:00</span><span id="ar-line-mid"></span><span id="ar-line-end"></span></div>
-        <div class="ar-chapters" id="ar-chapters"></div>
-      </div>
-      <div class="ar-range">
-        <input id="ar-start" placeholder="開始 1:23:45" aria-label="開始" autocomplete="off"><span>〜</span>
-        <input id="ar-end" placeholder="終了 1:25:00" aria-label="終了" autocomplete="off">
-        <span class="muted" id="ar-length"></span>
-        <button type="button" data-ar="play-range">開始から再生</button>
-        <button type="button" data-ar="widen">前後を ${CLIP_PAD} 秒ひろげる</button>
-        <button type="button" class="primary" data-ar="save-range">この範囲を保存</button>
-      </div>
-      <p class="ar-warn" id="ar-range-error" hidden></p>
-      ${twitch ? '<p class="muted ar-note">保存した動画には、前後に 10 秒ほど余裕が付きます（画質を落とさず、Twitch の部品の境目で切るため）</p>' : ''}
-      <div class="ar-tabs" id="ar-scene-tabs"></div>
+    $('ar-detail').innerHTML = `<div class="ar-tabs" id="ar-scene-tabs"></div>
       <div id="ar-scene-list"></div>`;
+    $('ar-cut').innerHTML = cutHtml(twitch);
+    stopPreview();
     renderHead();
     renderLine();
     renderSceneList();
@@ -510,9 +496,31 @@ const Archive = (() => {
     if (channel?.tab === 'videos') renderList();
     showActive();
     setAutoClient({ platform: s.platform, handle: v.handle, name: s.channel });
-    $('ar-detail').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    document.querySelector('.ar-stage').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     loadInfo(s);
     if (twitch) loadSceneClips(s);
+  }
+
+  // 時間を決める欄（プレビューの真下）。線・開始と終了・保存
+  function cutHtml(twitch) {
+    const step = (side, n) => `<button type="button" data-ar="nudge" data-side="${side}" data-step="${n}" aria-label="${n < 0 ? `${-n} 秒戻す` : `${n} 秒進める`}">${n < 0 ? '−' : '＋'}${Math.abs(n)}</button>`;
+    const box = (side, label, play) => `<div class="ar-time">
+      <label for="ar-${side}">${label}</label>
+      <input id="ar-${side}" placeholder="0:00:00" autocomplete="off" title="12345 と打つと 1:23:45 になります。↑↓ で 1 秒、Shift＋↑↓ で 10 秒動きます">
+      <button type="button" class="ar-now" data-ar="now" data-side="${side}" disabled title="プレビューを再生すると押せます">今の位置</button>
+      <div class="ar-steps">${[-10, -1, 1, 10].map((n) => step(side, n)).join('')}<button type="button" data-ar="play-from" data-side="${side}">▶ ${play}</button></div></div>`;
+    return `<div id="ar-line-area" hidden>
+        <div class="ar-line" id="ar-line" title="押した所が開始、もう一度押した所が終了になります">
+          <div id="ar-line-graph"></div><div id="ar-line-clips"></div><div id="ar-line-chapters"></div><div id="ar-line-range" hidden></div></div>
+        <div class="ar-line-labels muted"><span>0:00</span><span id="ar-line-mid"></span><span id="ar-line-end"></span></div>
+        <div class="ar-chapters" id="ar-chapters"></div>
+      </div>
+      <div class="ar-times">${box('start', '開始', 'ここから')}${box('end', '終了', `${END_LEAD} 秒前から`)}</div>
+      <div class="ar-range"><b id="ar-length"></b>
+        <button type="button" data-ar="widen">前後を ${CLIP_PAD} 秒ひろげる</button>
+        <button type="button" class="primary" data-ar="save-range">この範囲を保存</button></div>
+      <p class="ar-warn" id="ar-range-error" hidden></p>
+      ${twitch ? '<p class="muted ar-note">保存した動画には、前後に 10 秒ほど余裕が付きます（画質を落とさず、Twitch の部品の境目で切るため）</p>' : ''}`;
   }
 
   // 細くなった一覧の中で、開いた配信が見える所まで送る
@@ -539,6 +547,7 @@ const Archive = (() => {
     }
     if (s !== scene) return;
     if (!known) setAutoClient({ platform: s.platform, name: s.channel });
+    if (!$('ar-player').querySelector('iframe')) stopPreview(); // 後から届いたサムネイルを出す
     renderHead();
     renderLine();
   }
@@ -561,11 +570,11 @@ const Archive = (() => {
   function renderHead() {
     const s = scene;
     const text = s.description.toLowerCase();
-    $('ar-head').innerHTML = `${channel ? '<button type="button" class="ar-back" data-ar="back">← 一覧に戻る</button>' : ''}<div class="ar-head">${img(s.thumbnail, 'ar-thumb big')}<div class="ar-head-text">
+    $('ar-head').innerHTML = `<div class="ar-top-row">${channel ? '<button type="button" class="ar-back" data-ar="back">← 一覧に戻る</button>' : ''}
+        <span class="muted">${dots(C.formatDay(s.date), s.duration ? C.formatTime(s.duration) : '')}</span>
+        <span class="ar-btns"><button type="button" data-ar="save-all">全部を保存</button>
+        <a href="${esc(s.url)}" target="_blank" rel="noopener">${s.platform === 'twitch' ? 'Twitch' : 'YouTube'} で見る</a></span></div>
       <h3 class="ar-name">${esc(s.title || (s.infoError ? s.url : '読み込んでいます…'))}</h3>
-      <p class="muted">${dots(C.formatDay(s.date), s.duration ? C.formatTime(s.duration) : '')}</p>
-      <div class="ar-btns"><button type="button" data-ar="play-scene">▶ プレビュー</button><button type="button" data-ar="save-all">全部を保存</button>
-        <a href="${esc(s.url)}" target="_blank" rel="noopener">${s.platform === 'twitch' ? 'Twitch' : 'YouTube'} で見る</a></div></div></div>
       ${NO_CLIP_WORDS.some((w) => text.includes(w)) ? '<p class="ar-warn">概要欄に、切り抜き・転載を断る文があります</p>' : ''}
       ${s.infoError ? `<p class="ar-warn">${esc(s.infoError)}</p>` : ''}
       ${s.description ? `<details class="ar-desc"><summary>概要欄</summary><pre class="ar-name">${esc(s.description)}</pre></details>` : ''}`;
@@ -579,6 +588,13 @@ const Archive = (() => {
     renderPick();
   }
 
+  // 開始・終了を少し動かす。まだ空なら、今の再生位置（終了は開始の所）から数える
+  function nudge(side, step) {
+    const from = scene[side] ?? (side === 'end' ? scene.start : null) ?? nowAt ?? 0;
+    const max = scene.duration > 0 ? scene.duration : Infinity;
+    setPick({ start: scene.start, end: scene.end, [side]: Math.max(0, Math.min(max, Math.floor(from) + step)) });
+  }
+
   function renderPick() {
     const { start, end, duration: d } = scene;
     const both = start !== null && end !== null && end > start;
@@ -587,7 +603,9 @@ const Archive = (() => {
     bar.hidden = left === null;
     bar.style.left = `${left ?? 0}%`;
     bar.style.width = both && d > 0 ? `${Math.min(100 - left, (end - start) / d * 100)}%` : '0';
-    $('ar-length').textContent = both ? `長さ ${C.formatTime(end - start)}` : '';
+    const wrong = start !== null && end !== null && end <= start;
+    $('ar-length').textContent = both ? `長さ ${C.formatTime(end - start)}` : wrong ? '終了が開始より前です' : '';
+    $('ar-length').classList.toggle('ar-warn', wrong);
     $('ar-range-error').hidden = true;
   }
 
@@ -684,20 +702,44 @@ const Archive = (() => {
   // v: { platform, kind, id, url, title }、at: 始める秒。YouTube・Twitch の再生画面をそのまま出す
   function preview(v, at = 0) {
     const box = $('ar-player');
-    box.innerHTML = `<div class="ar-player-head"><b class="ar-name">${esc(v.title)}</b>
-      <a href="${esc(v.url)}" target="_blank" rel="noopener">${v.platform === 'twitch' ? 'Twitch' : 'YouTube'} で見る</a>
+    const own = !!scene && v.kind === 'video'; // 開いている配信そのものか（クリップは時刻の基準が違う）
+    setNow(null);
+    box.innerHTML = `<div class="ar-player-head"><b class="ar-name">${own ? 'プレビュー' : `クリップ：${esc(v.title)}`}</b>
+      ${own ? '<span class="ar-clock" id="ar-clock"></span>' : `<a href="${esc(v.url)}" target="_blank" rel="noopener">Twitch で見る</a>`}
       <button type="button" class="btn-close" data-ar="stop" aria-label="プレビューを閉じる">✕ 閉じる</button></div>
-      <iframe src="${esc(C.embedUrl(v, at, location.hostname))}" title="プレビュー" referrerpolicy="strict-origin-when-cross-origin"
+      <iframe class="ar-screen" src="${esc(C.embedUrl(v, at, location.hostname))}" title="プレビュー" referrerpolicy="strict-origin-when-cross-origin"
         allow="autoplay; fullscreen; encrypted-media; picture-in-picture" allowfullscreen></iframe>`;
     box.hidden = false;
-    $('ar-player').parentElement.scrollTop = 0;
+    const frame = box.querySelector('iframe');
+    frame.dataset.own = own ? '1' : '';
+    // YouTube は「聞いている」と伝えると、今の再生位置を送ってくる（Twitch は何もしなくても送ってくる）
+    if (own && v.platform === 'youtube') {
+      frame.addEventListener('load', () => frame.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 'ar', channel: 'widget' }), new URL(frame.src).origin));
+    }
     box.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
 
-  // 隠すだけでは音が鳴り続けるので、再生画面ごと消す
+  // 再生画面からの知らせ。今出している再生画面の物だけを見る
+  function onPlayer(e) {
+    const frame = $('ar-player').querySelector('iframe');
+    if (!frame?.dataset.own || e.source !== frame.contentWindow || e.origin !== new URL(frame.src).origin) return;
+    const t = C.playerTime(e.data);
+    if (t !== null) setNow(t);
+  }
+
+  function setNow(t) {
+    nowAt = t;
+    if ($('ar-clock')) $('ar-clock').textContent = t === null ? '' : C.formatTime(Math.floor(t));
+    for (const b of $('ar-cut').querySelectorAll('.ar-now')) b.disabled = t === null;
+  }
+
+  // 隠すだけでは音が鳴り続けるので、再生画面ごと消す。配信を開いている間は、同じ場所にサムネイルを置く
   function stopPreview() {
-    $('ar-player').hidden = true;
-    $('ar-player').innerHTML = '';
+    const box = $('ar-player');
+    setNow(null);
+    box.hidden = !scene;
+    box.innerHTML = scene ? `<div class="ar-player-head"><b>プレビュー</b></div>
+      <button type="button" class="ar-play ar-screen" data-ar="play-scene" aria-label="プレビューを再生">${img(scene.thumbnail, 'ar-thumb')}</button>` : '';
   }
 
   const previewScene = (at) => preview({ platform: scene.platform, kind: 'video', id: scene.id, url: scene.url, title: scene.title || scene.url }, at);
@@ -904,7 +946,13 @@ const Archive = (() => {
     'clip-range': ({ clip }) => setPick(around(clip, scene.duration)),
     'clip-play': ({ clip }) => preview({ platform: 'twitch', kind: 'clip', id: clip.slug, url: `https://clips.twitch.tv/${clip.slug}`, title: clip.title }),
     'play-scene': () => previewScene(0),
-    'play-range': () => previewScene(C.parseTime($('ar-start').value) ?? 0),
+    'play-from': ({ b }) => {
+      const at = scene[b.dataset.side];
+      if (at === null) { showToast('先に時間を入れてください', null); return; }
+      previewScene(b.dataset.side === 'end' ? Math.max(0, at - END_LEAD) : at);
+    },
+    now: ({ b }) => { if (nowAt !== null) setPick({ start: scene.start, end: scene.end, [b.dataset.side]: Math.floor(nowAt) }); },
+    nudge: ({ b }) => nudge(b.dataset.side, Number(b.dataset.step)),
     'peak-play': ({ i }) => previewScene(scene.highlights.peaks[i].start),
     stop: stopPreview,
     back: () => { closeScene(); renderList(); scrollTo(0, listY); },
@@ -955,7 +1003,8 @@ const Archive = (() => {
   }
 
   function onChange({ target: t }) {
-    if (t.id === 'ar-dir') {
+    if (t.id === 'ar-start' || t.id === 'ar-end') tidyTimes();
+    else if (t.id === 'ar-dir') {
       if (t.value.trim() && !C.isFolderPath(t.value)) showToast('保存先は E:\\Video のように、ドライブから入れてください', null);
       else prefSet('archiveDir', C.saveFolder(t.value, ''));
       t.value = saveDir();
@@ -981,9 +1030,28 @@ const Archive = (() => {
   function onInput({ target: t }) {
     if (t.id === 'ar-q' && person) { person = side = ''; renderPeople(); } // 文字で探す時は、人の選択を外す
     if (t.id !== 'ar-start' && t.id !== 'ar-end') return;
-    scene.start = C.parseTime($('ar-start').value);
-    scene.end = C.parseTime($('ar-end').value);
+    scene.start = C.parseClock($('ar-start').value);
+    scene.end = C.parseClock($('ar-end').value);
     renderPick();
+  }
+
+  // 打ち終わったら 1:23:45 の形に直す。読めない文字は消さずに残す
+  function tidyTimes() {
+    for (const side of ['start', 'end']) if (scene?.[side] != null) $(`ar-${side}`).value = C.formatTime(scene[side]);
+  }
+
+  // 時間の欄のキー：↑↓ は 1 秒（Shift で 10 秒）、Enter は開始 → 終了へ進む
+  function onKey(e) {
+    const field = { 'ar-start': 'start', 'ar-end': 'end' }[e.target.id];
+    if (!field || e.isComposing) return;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      nudge(field, (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      tidyTimes();
+      if (field === 'start') $('ar-end').select(); else e.target.blur();
+    }
   }
 
   function init() {
@@ -994,6 +1062,8 @@ const Archive = (() => {
     view.addEventListener('click', onClick);
     view.addEventListener('change', onChange);
     view.addEventListener('input', onInput);
+    view.addEventListener('keydown', onKey);
+    window.addEventListener('message', onPlayer);
     $('ar-search').addEventListener('submit', (e) => { e.preventDefault(); search($('ar-q').value); });
   }
 

@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.58.0';
+const APP_VERSION = '0.59.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1287,14 +1287,9 @@ function dueHtml(p, cls = 'due') {
 }
 
 function projectRow(p, { mode }) {
-  const stageBtn = (stage, label, tip) =>
-    `<button class="stage-btn ${stage} ${p.stage === stage ? 'on' : ''}" data-stage="${stage}" data-id="${p.id}"
-      title="${p.stage === stage ? 'もう一度押すと一つ前に戻す' : tip}">${label}</button>`;
   const actions = mode === 'active'
     ? `<div class="stage-btns">
-        ${stageBtn('cut', 'カット済み', 'カットが終わった（AI が受け取って、初稿の確認ページまで進める）')}
-        ${stageBtn('draft', '初稿', '初稿を出した')}
-        ${stageBtn('revision', '修正', '修正の依頼が来た')}
+        ${stageBtns(p)}
         <button class="btn-done" data-done="${p.id}" title="完了済みに移す">完了</button>
       </div>`
     : `<button class="ghost small" data-undone="${p.id}" title="進行中に戻す">戻す</button>`;
@@ -1305,9 +1300,9 @@ function projectRow(p, { mode }) {
         ${clientIconHtml(p.client, 'row') || `<span class="client-icon row noimg" title="クライアントタブの「設定」で YouTube・X・Twitch のリンクを入れるとアイコンが出ます">${esc([...p.client][0] ?? '')}</span>`}
         <div class="main-text">
         <div class="tags">
+          ${mode === 'active' ? stageNow(p) : ''}
           <span class="client-chip">${esc(p.client)}</span>
           <span class="kind-tag ${p.kind}">${KIND_LABEL[p.kind]}</span>
-          ${mode === 'active' ? stageTag(p) : ''}
           ${mode === 'active' ? progressTag(p) : ''}
           ${requestTag(p)}${recurTag(p)}
           ${deliveryTag(p)}
@@ -1339,9 +1334,6 @@ function projectRow(p, { mode }) {
 
 // 簡略表示（0.27.0）：カードを横に並べ、納期・クライアント・案件名・金額と進み具合のボタンだけ出す
 function projectCard(p) {
-  const stageBtn = (stage, label, tip) =>
-    `<button class="stage-btn ${stage} ${p.stage === stage ? 'on' : ''}" data-stage="${stage}" data-id="${p.id}"
-      title="${p.stage === stage ? 'もう一度押すと一つ前に戻す' : tip}">${label}</button>`;
   return `
     <div class="project-card ${state.editingId === p.id ? 'is-editing' : ''}" data-detail="${p.id}" style="${clientStyle(p.client)}">
       <div class="pc-head">
@@ -1349,16 +1341,14 @@ function projectCard(p) {
         <span class="pc-head-right">${projectFileTag(p)}<b class="pc-amount">${yen(amountOf(p))}</b></span>
       </div>
       <div class="tags">
+        ${stageNow(p)}
         <span class="client-chip">${esc(p.client)}</span>
         <span class="kind-tag ${p.kind}">${KIND_LABEL[p.kind]}</span>
-        ${stageTag(p)}
         ${autoEditTag(p)}
       </div>
       <div class="title" title="${esc(p.title)}">${esc(p.title) || '<span class="muted">（案件名なし）</span>'}</div>
       <div class="pc-btns">
-        ${stageBtn('cut', 'カット済み', 'カットが終わった（AI が受け取って、初稿の確認ページまで進める）')}
-        ${stageBtn('draft', '初稿', '初稿を出した')}
-        ${stageBtn('revision', '修正', '修正の依頼が来た')}
+        ${stageBtns(p)}
         <button class="btn-done" data-done="${p.id}" title="完了済みに移す">完了</button>
         <button class="ghost small" data-edit="${p.id}">編集</button>
       </div>
@@ -1398,8 +1388,6 @@ function detailHtml(p) {
       </div>
     </li>`).join('');
   const fee = feeOf(p);
-  const stageBtn = (stage, label) =>
-    `<button class="stage-btn ${stage} ${p.stage === stage ? 'on' : ''}" data-stage="${stage}" data-id="${p.id}">${label}</button>`;
   return {
     head: `
       <div class="pd-head-row">
@@ -1408,7 +1396,7 @@ function detailHtml(p) {
           <div class="tags">
             <span class="client-chip">${esc(p.client)}</span>
             <span class="kind-tag ${p.kind}">${KIND_LABEL[p.kind]}</span>
-            ${active ? stageTag(p) : '<span class="stage-tag">完了</span>'}
+            ${active ? stageNow(p) : '<span class="stage-tag">完了</span>'}
             ${editorTag(p)}
           </div>
           <h2 id="project-detail-title" class="pd-title">${esc(p.title) || '<span class="muted">（案件名なし）</span>'}</h2>
@@ -1452,7 +1440,7 @@ function detailHtml(p) {
       ${sec('クライアントのアイコン', clientIconForm(p.client))}
       </div></div>`,
     foot: `
-      ${active ? `<div class="stage-btns">${stageBtn('cut', 'カット済み')}${stageBtn('draft', '初稿')}${stageBtn('revision', '修正')}<button class="btn-done" data-done="${p.id}">完了</button></div>`
+      ${active ? `<div class="stage-btns">${stageBtns(p)}<button class="btn-done" data-done="${p.id}">完了</button></div>`
     : `<button class="ghost small" data-undone="${p.id}">進行中に戻す</button>`}
       <div class="pd-foot-right">
         <button class="ghost small" data-project-invoice="${p.id}">${projectSnapshot(p) ? '請求書を見る' : '請求書'}</button>
@@ -1494,7 +1482,7 @@ function renderActiveList() {
   const overdue = active.filter((p) => p.dueDate < todayStr()).length;
   const byStage = (s) => active.filter((p) => (p.stage ?? null) === s).length;
   const parts = [
-    `作業中 ${byStage(null)}`,
+    byStage(null) ? `未着手 ${byStage(null)}` : '',
     byStage('cut') ? `カット済み ${byStage('cut')}` : '',
     byStage('draft') ? `初稿提出 ${byStage('draft')}` : '',
     byStage('revision') ? `修正中 ${byStage('revision')}` : '',
@@ -1548,6 +1536,28 @@ function stageTag(p) {
   return `<span class="stage-tag ${p.stage}">${STAGE_LABEL[p.stage]}${at ? ` ${shortDate(at)}` : ''}</span>`;
 }
 
+// 案件の一覧と詳細に出す、今の状態の札。まだ何も押していない物も「未着手」と出す
+function stageNow(p) {
+  const at = p.stage && p[`${p.stage}At`];
+  return `<span class="stage-tag now ${p.stage || 'none'}">${p.stage ? STAGE_LABEL[p.stage] : '未着手'}${at ? `<small>${shortDate(at)}</small>` : ''}</span>`;
+}
+
+const STAGE_BTNS = [
+  ['cut', 'カット済み', 'カットが終わった（AI が受け取って、初稿の確認ページまで進める）'],
+  ['draft', '初稿', '初稿を出した'],
+  ['revision', '修正', '修正の依頼が来た'],
+];
+
+// 進み具合のボタン。今の段階（on）は塗り、済んだ段階（past）は薄く色を付ける
+function stageBtns(p) {
+  const now = STAGE_BTNS.findIndex(([stage]) => stage === p.stage);
+  return STAGE_BTNS.map(([stage, label, tip], i) => {
+    const cls = i === now ? 'on' : i < now && p[`${stage}At`] ? 'past' : '';
+    return `<button class="stage-btn ${stage} ${cls}" data-stage="${stage}" data-id="${p.id}" aria-pressed="${i === now}"
+      title="${i === now ? 'もう一度押すと一つ前に戻す' : tip}">${label}</button>`;
+  }).join('');
+}
+
 // 自動編集が済んだか（autoEditAt は anken.py が入れる、最初の確認用の動画ができた日）。カット済みでまだの時だけ「まだ」を出す
 function autoEditTag(p) {
   if (p.autoEditAt) return `<span class="auto-edit-tag done" title="自動編集で最初の確認用の動画ができた日">自動編集済み ${shortDate(p.autoEditAt)}</span>`;
@@ -1562,7 +1572,7 @@ function progressTag(p) {
   return `${auto}<span class="progress-tag" title="${esc(p.progress + by)}">${esc(p.progress)}</span>`;
 }
 
-// 一つ前の段階（修正中→初稿提出→カット済み→作業中。押していない段階は飛ばす）
+// 一つ前の段階（修正中→初稿提出→カット済み→未着手。押していない段階は飛ばす）
 function prevStage(p) {
   const order = ['cut', 'draft', 'revision'];
   return order.slice(0, order.indexOf(p.stage)).reverse().find((s) => p[`${s}At`]) ?? null;

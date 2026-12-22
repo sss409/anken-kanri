@@ -206,21 +206,29 @@ body.sheet-open .project-form {
 
 /* 進み具合（カット済み・初稿・修正・完了） */
 .stage-btns { display: flex; gap: 6px; }
-.stage-btn { font-weight: 700; padding: 8px 12px; color: var(--muted); border-style: dashed; white-space: nowrap; }
-.stage-btn.cut.on { background: var(--short-soft); color: var(--short); border: 1px solid var(--short); }
-.stage-btn.draft.on { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent); }
-.stage-btn.revision.on { background: var(--warn-soft); color: var(--warn); border: 1px solid var(--warn); }
+/* 塗るのは今の段階だけ。済んだ段階は薄い色、まだの段階は灰色の枠 */
+.stage-btn, .stage-tag.now { --stage: var(--muted); --stage-soft: var(--surface-2); }
+:is(.stage-btn, .stage-tag.now).cut { --stage: var(--short); --stage-soft: var(--short-soft); }
+:is(.stage-btn, .stage-tag.now).draft { --stage: var(--accent); --stage-soft: var(--accent-soft); }
+:is(.stage-btn, .stage-tag.now).revision { --stage: var(--warn); --stage-soft: var(--warn-soft); }
+.stage-btn { font-weight: 700; padding: 8px 12px; color: var(--muted); white-space: nowrap; }
+.stage-btn.past { background: var(--stage-soft); color: var(--stage); border-color: transparent; }
+.stage-btn.on, .stage-tag.now:not(.none) { background: color-mix(in srgb, var(--stage) 80%, var(--text)); border-color: transparent; color: var(--surface); }
 .stage-tag { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; white-space: nowrap; }
 .stage-tag.cut { background: var(--short-soft); color: var(--short); }
 .stage-tag.draft { background: var(--accent-soft); color: var(--accent); }
 .stage-tag.revision { background: var(--warn-soft); color: var(--warn); }
+.stage-tag.now { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; line-height: 1.3; padding: 3px 10px; border-radius: 6px; border: 1px solid transparent; }
+.stage-tag.now small { font-size: 12px; font-weight: 600; }
+.stage-tag.now.none { border-color: var(--muted); color: var(--text); }
 .issued-tag { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 4px; white-space: nowrap; background: var(--short-soft); color: var(--short); }
 .row-sub-btns { display: flex; gap: 6px; }
 .view-invoice { color: var(--short); border-color: var(--short); }
 .agenda-main .stage-tag { align-self: flex-start; }
 
-.btn-done { background: var(--done); border-color: var(--done); color: #fff; font-weight: 700; padding: 8px 16px; }
-@media (hover: hover) { .btn-done:hover { filter: brightness(1.1); border-color: var(--done); } }
+/* 塗ると今の段階と見分けにくいので、枠だけにする */
+.btn-done { background: none; border-color: var(--done); color: var(--done); font-weight: 700; padding: 8px 16px; }
+@media (hover: hover) { .btn-done:hover { background: var(--done); border-color: var(--done); color: var(--surface); } }
 
 /* クライアントの色（js/util.js の colorStyle）。選んだ色（--pick）はそのまま塗り、名前から作る色（--hue）は画面の明るさに合わせる */
 [style*="--hue"] {
@@ -1458,20 +1466,21 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .ar-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ar-warn { color: var(--danger); }
 /* 左：人の一覧（アイコンと名前）。右：プラットフォームと配信。左は画面に残し、配信を見ながら別の人に替えられる */
-#ar-main { display: grid; grid-template-columns: 196px minmax(0, 1fr); gap: 16px; align-items: start; }
+#ar-main { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 16px; align-items: start; }
 #ar-main:has(> .ar-people[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .ar-people { display: grid; gap: 2px; padding: 6px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); position: sticky; top: 70px; max-height: calc(100dvh - 84px); overflow-y: auto; }
-.ar-person { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 50px; padding: 6px 8px; border-radius: 8px; border: 1px solid transparent; background: none; color: var(--text); font-size: 13px; line-height: 1.35; text-align: left; white-space: normal; }
+.ar-person { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 62px; padding: 8px 10px; border-radius: 8px; border: 1px solid transparent; background: none; color: var(--text); font-size: 15px; font-weight: 600; line-height: 1.35; text-align: left; white-space: normal; }
 .ar-person .ar-name { flex: 1; min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.client-icon.ar-face { width: 36px; height: 36px; flex: none; }
-.client-icon.ar-face.noimg { font-size: 15px; border-style: solid; }
+.client-icon.ar-face { width: 46px; height: 46px; flex: none; }
+.client-icon.ar-face.noimg { font-size: 18px; border-style: solid; }
 .ar-person.active, .ar-side-btn.active { border-color: var(--accent); background: var(--accent-soft); }
 .ar-person.active { font-weight: 700; }
 @media (hover: hover) { .ar-person:not(.active):hover { background: var(--surface-2); } .ar-side-btn:hover { border-color: var(--accent); } }
+@media (max-width: 1100px) { #ar-main { grid-template-columns: 204px minmax(0, 1fr); } }
 /* PC の細い窓：左はアイコンの下に小さい名前 */
 @media (max-width: 760px) {
-  #ar-main { grid-template-columns: 92px minmax(0, 1fr); gap: 10px; }
-  .ar-person { flex-direction: column; gap: 4px; padding: 6px 2px; font-size: 11px; text-align: center; }
+  #ar-main { grid-template-columns: 104px minmax(0, 1fr); gap: 10px; }
+  .ar-person { flex-direction: column; gap: 4px; padding: 6px 2px; font-size: 12px; text-align: center; }
   .ar-person .ar-name { flex: none; width: 100%; }
 }
 .ar-body { container: ar-body / inline-size; min-width: 0; }
@@ -1486,26 +1495,30 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .ar-search > span { flex: none; font-size: 13px; }
 .ar-search select { width: auto; flex: none; max-width: 240px; }
 .ar-search input { flex: 1; min-width: 0; }
-/* 選ぶ間は配信を大きく並べ、開いたら「細い一覧・動画の中・大きいプレビュー」にする。割り方は窓でなく右の欄の幅で決める */
-.ar-cols { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "list" "side" "detail"; gap: 14px; align-items: start; }
-.ar-cols:has(> .ar-detail:not([hidden])) { grid-template-areas: "side" "detail" "list"; }
+/* 選ぶ間は配信を大きく並べる。開いたら「細い一覧・プレビューと時間・保存先とクリップ」にする。割り方は窓でなく右の欄の幅で決める。
+   開いているかどうかは .ar-detail が出ているかで見る */
+.ar-cols { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-areas: "list" "stage" "side" "detail"; gap: 14px; align-items: start; }
+.ar-cols:has(> .ar-detail:not([hidden])) { grid-template-areas: "stage" "side" "detail" "list"; }
 .ar-list { grid-area: list; }
+.ar-stage { grid-area: stage; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; }
 .ar-side { grid-area: side; }
 .ar-detail { grid-area: detail; }
-.ar-detail, .ar-player, .ar-sides { scroll-margin-top: 74px; }
+.ar-stage, .ar-player, .ar-sides { scroll-margin-top: 74px; }
+.ar-cols:has(> .ar-detail[hidden]):has(#ar-player[hidden]) > .ar-stage { display: none; }
 /* 配信を選んでいる間、保存の欄は要らないので出さず、その幅も配信に使う（保存中の物がある時は出す） */
 .ar-cols:has(> .ar-detail[hidden]):has(.ar-videos):has(#ar-player[hidden]):has(#ar-jobs:empty) > .ar-side { display: none; }
 @container ar-body (min-width: 760px) {
-  .ar-cols:has(> .ar-detail[hidden]):has(.ar-clips, #ar-player:not([hidden]), #ar-jobs:not(:empty)):not(:has(> .ar-list[hidden])) { grid-template-columns: minmax(0, 1.2fr) minmax(340px, 1fr); grid-template-areas: "list side"; }
-  .ar-cols:has(> .ar-detail:not([hidden])):not(:has(> .ar-list[hidden])) { grid-template-columns: 256px minmax(0, 1fr); grid-template-rows: auto 1fr; grid-template-areas: "list side" "list detail"; }
+  .ar-cols:has(> .ar-detail[hidden]):has(.ar-clips, #ar-player:not([hidden]), #ar-jobs:not(:empty)):not(:has(> .ar-list[hidden])) { grid-template-columns: minmax(0, 1.2fr) minmax(340px, 1fr); grid-template-rows: auto 1fr; grid-template-areas: "list stage" "list side"; }
+  .ar-cols:has(> .ar-detail[hidden]):has(#ar-player[hidden]):has(.ar-clips, #ar-jobs:not(:empty)):not(:has(> .ar-list[hidden])) { grid-template-rows: auto; grid-template-areas: "list side"; }
+  .ar-cols:has(> .ar-detail:not([hidden])):not(:has(> .ar-list[hidden])) { grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: auto auto 1fr; grid-template-areas: "list stage" "list side" "list detail"; }
   .ar-cols:has(> .ar-detail:not([hidden])) > .ar-list { position: sticky; top: 70px; max-height: calc(100dvh - 84px); overflow-y: auto; }
-  .ar-cols:has(> .ar-detail[hidden]) > .ar-side { position: sticky; top: 70px; max-height: calc(100dvh - 84px); overflow-y: auto; }
+  .ar-cols:has(> .ar-detail[hidden]) > .ar-stage { position: sticky; top: 70px; z-index: 1; }
 }
 @container ar-body (min-width: 1240px) {
   .ar-cols { --ar-card: 320px; }
-  .ar-cols:has(> .ar-detail:not([hidden])):not(:has(> .ar-list[hidden])) { grid-template-columns: 290px minmax(0, 1fr) minmax(0, 1.35fr); grid-template-rows: auto; grid-template-areas: "list detail side"; }
-  .ar-cols:has(> .ar-detail:not([hidden])):has(> .ar-list[hidden]) { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); grid-template-areas: "detail side"; }
-  .ar-cols > .ar-side { position: sticky; top: 70px; max-height: calc(100dvh - 84px); overflow-y: auto; }
+  .ar-cols:has(> .ar-detail:not([hidden])):not(:has(> .ar-list[hidden])) { grid-template-columns: 270px minmax(0, 1fr) 360px; grid-template-rows: auto 1fr; grid-template-areas: "list stage side" "list stage detail"; }
+  .ar-cols:has(> .ar-detail:not([hidden])):has(> .ar-list[hidden]) { grid-template-columns: minmax(0, 1fr) 380px; grid-template-rows: auto 1fr; grid-template-areas: "stage side" "stage detail"; }
+  .ar-cols:has(> .ar-detail:not([hidden])) > .ar-stage { position: sticky; top: 70px; max-height: calc(100dvh - 84px); overflow-y: auto; }
 }
 /* 配信とクリップのカード：サムネイルを大きく上に、題名を下に */
 .ar-rows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--ar-card, 250px)), 1fr)); gap: 14px; }
@@ -1515,10 +1528,15 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .ar-list .ar-rows .ar-row-text { flex: none; width: 100%; font-size: 14px; }
 .ar-list .ar-rows .ar-play::after { width: 46px; height: 46px; font-size: 17px; line-height: 46px; }
 .ar-player { padding: 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
-.ar-player-head { display: flex; align-items: center; gap: 8px; }
+.ar-player-head { display: flex; align-items: center; gap: 8px; min-height: 42px; }
+.ar-clock { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .ar-player-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ar-player-head :is(a, button) { flex: none; font-size: 13px; }
-.ar-player iframe { display: block; width: 100%; aspect-ratio: 16 / 9; border: none; border-radius: 8px; background: #000; }
+/* 再生画面と、再生する前のサムネイル。同じ大きさにして、押しても下がずれないようにする。
+   時間の欄が画面の外へ出ないよう、窓の高さに合わせて小さくする */
+.ar-player .ar-screen { display: block; width: min(100%, max(400px, (100dvh - 590px) * 16 / 9)); aspect-ratio: 16 / 9; margin: 0 auto; border: none; border-radius: 8px; background: #000; overflow: hidden; }
+.ar-player .ar-screen .ar-thumb { width: 100%; height: 100%; border-radius: 0; background: #000; }
+.ar-player .ar-screen.ar-play::after { width: 72px; height: 72px; font-size: 26px; line-height: 72px; }
 .ar-play { position: relative; padding: 0; border: none; background: none; flex: none; align-self: flex-start; line-height: 0; }
 .ar-play::after { content: "▶"; position: absolute; inset: 0; margin: auto; width: 30px; height: 30px; border-radius: 50%; background: rgba(0, 0, 0, .6); color: #fff; font-size: 12px; line-height: 30px; text-align: center; }
 @media (hover: hover) { .ar-play:hover::after { background: var(--accent); } }
@@ -1529,7 +1547,7 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .ar-list-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .ar-tabs { display: flex; flex-wrap: wrap; gap: 6px; }
 .ar-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
-.ar-save, .ar-detail { padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.ar-save, .ar-detail, .ar-top, .ar-cut { padding: 14px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .ar-for { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
 .ar-for .field { flex: 1 1 180px; }
 .ar-dir-row { display: flex; align-items: end; gap: 8px; }
@@ -1549,17 +1567,17 @@ button.ar-row.active { background: var(--accent-soft); }
 @media (hover: hover) { .ar-row-text a:hover { text-decoration: underline; } }
 .ar-row-text .muted { font-size: 12px; }
 .ar-thumb { width: 112px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 6px; background: var(--surface-2); flex: none; align-self: flex-start; }
-.ar-thumb.big { width: clamp(160px, 42%, 340px); }
 .ar-avatar { width: 36px; height: 36px; border-radius: 50%; object-fit: cover; background: var(--surface-2); flex: none; }
 .ar-more { width: 100%; margin-top: 8px; }
 .ar-period { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .ar-period select, .ar-period input { width: auto; }
-.ar-head { display: flex; gap: 12px; }
-.ar-head-text { min-width: 0; display: grid; gap: 6px; align-content: start; }
-.ar-head-text h3 { overflow-wrap: anywhere; }
-.ar-desc summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-top: 8px; }
+#view-archive .ar-top { padding: 10px 14px; gap: 6px; }
+.ar-top h3 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-top-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 13px; }
+.ar-top-row .ar-btns { margin-left: auto; }
+.ar-desc summary { cursor: pointer; color: var(--muted); font-size: 13px; }
 .ar-desc pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 12px; max-height: 220px; overflow: auto; margin: 6px 0 0; }
-.ar-line { position: relative; height: 76px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; cursor: crosshair; }
+.ar-line { position: relative; height: 60px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; cursor: crosshair; }
 .ar-line i { position: absolute; }
 #ar-line-graph { position: absolute; inset: 0 0 20px; }
 #ar-line-graph i { bottom: 0; background: var(--accent); opacity: .55; }
@@ -1569,13 +1587,24 @@ button.ar-row.active { background: var(--accent-soft); }
 #ar-line-chapters i { height: 100%; }
 #ar-line-range { position: absolute; top: 0; bottom: 0; min-width: 2px; background: color-mix(in srgb, var(--danger) 25%, transparent); border: solid var(--danger); border-width: 0 1px; }
 .ar-line-labels { display: flex; justify-content: space-between; font-size: 12px; }
-.ar-chapters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.ar-chapters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; max-height: 74px; overflow-y: auto; }
+.ar-chapters:empty { display: none; }
 .ar-chapters button { display: inline-flex; align-items: center; gap: 6px; white-space: normal; text-align: left; }
 .ar-chapters i { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 .ar-range { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.ar-range input { width: 116px; }
-#ar-length { font-size: 13px; }
-#ar-length:empty { display: none; }
+/* 開始と終了：大きい欄の横に「今の位置」、下に少しずつ動かすボタン */
+.ar-cut { container: ar-cut / inline-size; }
+.ar-times { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@container ar-cut (max-width: 520px) { .ar-times { grid-template-columns: minmax(0, 1fr); } }
+.ar-time { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; }
+.ar-time label { font-size: 14px; font-weight: 700; }
+#view-archive .ar-time input { width: 100%; min-width: 0; height: 42px; padding: 0 10px; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; background: var(--surface); }
+.ar-time .ar-now { height: 42px; padding: 0 12px; font-weight: 700; color: var(--accent); border-color: var(--accent); }
+.ar-time .ar-now:disabled { color: var(--muted); border-color: var(--border); opacity: .6; cursor: default; }
+.ar-steps { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 1.9fr); gap: 4px; }
+.ar-steps button { height: 34px; padding: 0 2px; font-size: 13px; white-space: nowrap; }
+#ar-length { flex: 1 1 120px; font-size: 16px; }
+.ar-range .primary { height: 40px; padding: 0 20px; }
 .ar-bar { height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
 .ar-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .4s; }
 #ar-jobs { max-height: 240px; overflow: auto; }

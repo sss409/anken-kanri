@@ -17,6 +17,24 @@ const ArchiveCore = (() => {
     return Number(m[1] || 0) * 3600 + Number(m[2] || 0) * 60 + Number(m[3] || 0);
   }
 
+  /** 手で打つ欄用。":" なしの 3〜6 桁は時計の並びとして読む（12345 → 1:23:45、130 → 1:30）。ほかは parseTime と同じ */
+  function parseClock(text) {
+    var s = String(text == null ? "" : text)
+      .replace(/[０-９]/g, function(c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); }).trim();
+    var m = s.match(/^(\d{0,2}?)(\d{1,2})(\d{2})$/);
+    if (m && Number(m[2]) < 60 && Number(m[3]) < 60) return Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+    return parseTime(s);
+  }
+
+  /** 再生画面（YouTube・Twitch）から届いた知らせの中の、今の再生位置（秒）。入っていなければ null */
+  function playerTime(data) {
+    var d = data;
+    if (typeof d === "string") { try { d = JSON.parse(d); } catch (e) { return null; } }
+    if (!d) return null;
+    var info = d.event === "infoDelivery" ? d.info : d.namespace === "twitch-embed-player-proxy" ? d.params : null;
+    return info && typeof info.currentTime === "number" && isFinite(info.currentTime) ? info.currentTime : null;
+  }
+
   /** 秒 → "1:23:45"（1 時間未満は "23:45"） */
   function formatTime(sec) {
     var t = Math.max(0, Math.round(sec));
@@ -27,7 +45,7 @@ const ArchiveCore = (() => {
 
   /** 開始と終了の欄を確かめる。{ start, end } か { error }。duration が 0 なら長さは見ない */
   function checkRange(startText, endText, duration) {
-    var start = parseTime(startText), end = parseTime(endText);
+    var start = parseClock(startText), end = parseClock(endText);
     if (start === null || end === null) return { error: "開始と終了を 1:23:45 の形で入れてください" };
     if (duration > 0 && start >= duration) return { error: "開始が動画の長さ（" + formatTime(duration) + "）を越えています" };
     if (duration > 0 && end > duration) end = duration;
@@ -159,8 +177,8 @@ const ArchiveCore = (() => {
       return "https://player.twitch.tv/?video=" + id + parent + "&autoplay=true&muted=false&time="
         + Math.floor(t / 3600) + "h" + Math.floor(t % 3600 / 60) + "m" + t % 60 + "s";
     }
-    return "https://www.youtube-nocookie.com/embed/" + id + "?autoplay=1&start=" + t;
+    return "https://www.youtube-nocookie.com/embed/" + id + "?autoplay=1&enablejsapi=1&start=" + t;
   }
 
-  return { sortClips, embedUrl, parseTime, formatTime, checkRange, widen, pickOnLine, downsample, parseDay, periodRange, isOlderVersion, parseUrl, saveFolder, isFolderPath, formatDay };
+  return { sortClips, embedUrl, parseTime, parseClock, playerTime, formatTime, checkRange, widen, pickOnLine, downsample, parseDay, periodRange, isOlderVersion, parseUrl, saveFolder, isFolderPath, formatDay };
 })();
