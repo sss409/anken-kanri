@@ -1619,7 +1619,7 @@ html.private #view-archive :is(#ar-dir, #ar-q) { -webkit-text-security: disc; }
 .tab-group { display: flex; align-items: center; gap: 4px; }
 .tab-group:not(:has(button:not(.tab-off, [hidden]))) { display: none; }
 .tab-group:has(button:not(.tab-off, [hidden])) ~ .tab-group::before { content: ''; width: 1px; height: 22px; margin: 0 4px; background: var(--border); }
-.tab-group-name { display: none; }
+.tab-group-name, .tabs-more { display: none; }
 
 /* 横に並べる：幅が足りない PC の画面では、絵を文字の上に置いて 1 行に収める */
 @media (min-width: 861px) and (max-width: 1400px) {
@@ -1653,6 +1653,16 @@ html.private #view-archive :is(#ar-dir, #ar-q) { -webkit-text-security: disc; }
   .tabs button { flex: 1 0 auto; flex-direction: column; justify-content: center; gap: 2px; min-width: 56px; padding: 6px; font-size: 11px; line-height: 1.3; border-radius: 8px; }
   .tabs svg { width: 21px; height: 21px; }
   .tabs button { position: relative; }
+  /* 横に続きがある印：入り切らない時は端のタブを半分だけ見せ、その上に矢印を重ねる（場所は取らない）。押すと続きへ送る */
+  html[data-tabs="top"] .tabs.peek button { min-width: calc((100vw - 34px) / 5.5); }
+  html[data-tabs="top"] .tabs-more {
+    --more: 36px; display: grid; align-items: center; position: sticky; z-index: 1; flex: 0 0 var(--more); align-self: stretch;
+    color: var(--accent); opacity: 0; pointer-events: none; transition: opacity .15s;
+  }
+  html[data-tabs="top"] .tabs-more.on { opacity: 1; pointer-events: auto; }
+  .tabs-more[data-more="left"] { left: -4px; margin-right: calc(-1 * var(--more)); justify-items: start; background: linear-gradient(to left, transparent, var(--surface) 55%); }
+  .tabs-more[data-more="right"] { right: -4px; margin-left: calc(-1 * var(--more)); justify-items: end; background: linear-gradient(to right, transparent, var(--surface) 55%); }
+  .tabs-more svg { stroke-width: 2.8; }
   .tabs button.running::after { position: absolute; top: 5px; right: 12px; margin: 0; }
 
   /* 左に縦：画面の左に帯で固定し、入り切らない分は縦に送る */

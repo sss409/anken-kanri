@@ -56,6 +56,30 @@
     return gap < 8 ? [`タブが画面の端まで ${Math.round(gap)}px しかない`] : [];
   }
 
+  // 横に続きがある時に、端の印が出て、端のタブが途中で切れて見えるか（続きに気づけるか）
+  async function checkMore() {
+    if (document.documentElement.dataset.tabs !== 'top') return [];
+    const bad = [];
+    const n = nav();
+    const rest = n.scrollWidth - n.clientWidth;
+    const on = (side) => n.querySelector(`[data-more="${side}"]`).classList.contains('on');
+    const keep = n.scrollLeft;
+    for (const [at, left, right] of [[0, false, rest > 4], [rest, rest > 4, false]]) {
+      n.scrollLeft = at;
+      const ok = () => on('left') === left && on('right') === right;
+      for (let i = 0; i < 40 && !ok(); i++) await wait(100); // スクロールの合図は、描き直しの遅い画面では遅れて届く
+      if (!ok()) bad.push(`タブを ${Math.round(at)}px 送った時の続きの印が合わない`);
+      if (rest <= 4) continue;
+      const box = n.getBoundingClientRect();
+      const edge = at === 0 ? box.right : box.left;
+      const cut = [...n.querySelectorAll('button')].filter(seen).map((b) => b.getBoundingClientRect()).find((r) => r.left < edge && r.right > edge);
+      const shown = cut ? (at === 0 ? edge - cut.left : cut.right - edge) / cut.width : 0;
+      if (at === 0 && (shown < 0.2 || shown > 0.8)) bad.push(`端のタブが途中で切れて見えない（${Math.round(shown * 100)}%）`);
+    }
+    n.scrollLeft = keep;
+    return bad;
+  }
+
   // 進み具合のボタンを押し、押した所が指の下から動かないかを見る
   async function checkPress() {
     const bad = [];
@@ -86,6 +110,7 @@
 
   async function checkStyle(style, report) {
     document.querySelector(`[data-tab-style="${style}"]`).click();
+    for (const text of await checkMore()) report.直す.push(`${style}：${text}`);
     for (const tab of [...nav().querySelectorAll('button')].filter(seen).map((b) => b.dataset.tab)) {
       nav().querySelector(`[data-tab="${tab}"]`).click();
       await wait(150);

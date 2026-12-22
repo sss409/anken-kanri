@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.56.3';
+const APP_VERSION = '0.56.4';
 
 const $ = (id) => document.getElementById(id);
 
@@ -531,18 +531,40 @@ function applyTabs() {
     const name = (b.querySelector('.label-long') ?? b).textContent.trim();
     return `<button type="button" class="tab-pick" data-tab-pick="${b.dataset.tab}" aria-pressed="${on}">${on ? '✓ ' : ''}${esc(name)}</button>`;
   }).join('');
+  markMoreTabs();
 }
 
 // ---------- タブの形（横に並べる／左に縦のメニュー。0.56.0） ----------
+
+const TAB_MIN = 56;  // スマホの下のタブ 1 つの一番狭い幅（style.css と同じ）
+const MORE_W = 36;   // 続きの印の幅（style.css の --more と同じ）
+
+// スマホの下のタブに、左右へまだ続きがある印を出す（0.56.4）
+function markMoreTabs() {
+  const nav = $('tabs');
+  const bar = PHONE.matches && document.documentElement.dataset.tabs === 'top';
+  nav.classList.toggle('peek', bar && shownTabs().length * TAB_MIN > nav.clientWidth);
+  const rest = nav.scrollWidth - nav.clientWidth;
+  nav.querySelector('[data-more="left"]').classList.toggle('on', bar && nav.scrollLeft > 4);
+  nav.querySelector('[data-more="right"]').classList.toggle('on', bar && nav.scrollLeft < rest - 4);
+}
+$('tabs').addEventListener('scroll', markMoreTabs, { passive: true });
+$('tabs').addEventListener('click', (e) => {
+  const more = e.target.closest('.tabs-more');
+  if (more) $('tabs').scrollBy({ left: $('tabs').clientWidth * (more.dataset.more === 'left' ? -0.7 : 0.7), behavior: 'smooth' });
+});
+window.addEventListener('resize', markMoreTabs);
 
 // 横（「左に縦」の時は縦）に送るタブで、開いているタブが端に隠れている時だけ、見える所まで送る（見えている時は動かさない）
 function revealActiveTab() {
   const nav = $('tabs');
   const b = nav.querySelector('button.active');
   if (!b) return;
+  markMoreTabs();
   const pad = 5; // 端の角丸と枠にかからない分
+  const padX = nav.classList.contains('peek') ? MORE_W : pad; // 続きの印の下に隠さない
   const n = nav.getBoundingClientRect();
-  const box = { left: n.left + pad, right: n.right - pad, top: n.top + pad, bottom: n.bottom - pad };
+  const box = { left: n.left + padX, right: n.right - padX, top: n.top + pad, bottom: n.bottom - pad };
   const r = b.getBoundingClientRect();
   if (r.left < box.left) nav.scrollLeft += r.left - box.left;
   else if (r.right > box.right) nav.scrollLeft += r.right - box.right;
