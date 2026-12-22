@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.56.2';
+const APP_VERSION = '0.56.3';
 
 const $ = (id) => document.getElementById(id);
 
@@ -550,11 +550,24 @@ function revealActiveTab() {
   else if (r.bottom > box.bottom) nav.scrollTop += r.bottom - box.bottom;
 }
 
+// 画面に固定するタブ（スマホと「左に縦」）は、ヘッダーの外に置く。ヘッダーは position: sticky で、
+// その中に固定の物を入れると、スマホではスクロール中に描かれず消えることがある（0.56.3）
+const PHONE = matchMedia('(max-width: 860px)');
+function placeTabs() {
+  const nav = $('tabs');
+  const header = document.querySelector('.app-header');
+  const fixed = PHONE.matches || document.documentElement.dataset.tabs === 'side';
+  if (fixed === (nav.parentElement !== header)) return;
+  if (fixed) header.after(nav); else header.querySelector('h1').after(nav);
+}
+PHONE.addEventListener('change', () => { placeTabs(); revealActiveTab(); });
+
 // 最初の決定は画面の幅と同じく index.html の先頭。見た目は style.css の data-tabs で変わる
 function applyTabStyle() {
   const side = prefGet('tabStyle', 'top') === 'side';
   document.documentElement.dataset.tabs = side ? 'side' : 'top';
   for (const b of $('tab-style-seg').querySelectorAll('button')) b.classList.toggle('active', (b.dataset.tabStyle === 'side') === side);
+  placeTabs();
   revealActiveTab();
   window.dispatchEvent(new Event('resize')); // 中身の幅が変わるので、時間線などを描き直す
 }
