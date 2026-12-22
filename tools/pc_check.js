@@ -1,0 +1,70 @@
+// PC での見え方をまとめて測る。画面を変えたら、スマホの mobile_check.js と両方を、公開の前に必ず動かす。
+// 使い方：確認用のサーバー（ポート 8771・見本データだけ）を PC の幅で開き、ページの中で次を実行する。約 30 秒。
+//   (0, eval)(await (await fetch('tools/pc_check.js', { cache: 'reload' })).text()); await pcCheck()
+// 同じ画面を枠の中に開き、枠の幅を変えて測る。560・700 は、PC の窓を細くした時。
+(() => {
+  const TEST_PORT = '8771';
+  const WIDTHS = [560, 700, 900, 1100, 1280, 1600, 1920];
+  const WIDE = 861; // これ以上の幅では、タブを上か左に出す
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const seen = (el) => el.getClientRects().length > 0;
+
+  // 幅を変えた後、画面の描き直しが 2 回済むまで待つ（合図が遅れて届く画面でも、変わる途中を測らない）
+  const settle = (win) => Promise.race([wait(4000), new Promise((r) => win.requestAnimationFrame(() => win.requestAnimationFrame(r)))]);
+
+  async function openFrame() {
+    const f = document.createElement('iframe');
+    f.style.cssText = 'position:fixed;left:0;top:0;height:800px;width:1280px;z-index:9999';
+    document.body.append(f);
+    await new Promise((r) => { f.onload = r; f.src = './'; });
+    await wait(1000);
+    return f;
+  }
+
+  // タブが全部見えているか、いらない矢印が出ていないか、置き場所が PC の形か
+  function checkTabs(doc, width, style) {
+    const bad = [];
+    const nav = doc.getElementById('tabs');
+    const box = nav.getBoundingClientRect();
+    const cut = [...nav.querySelectorAll('button')].filter(seen).filter((b) => {
+      const r = b.getBoundingClientRect();
+      return r.left < box.left - 1 || r.right > box.right + 1 || r.bottom > box.bottom + 1;
+    });
+    if (cut.length) bad.push(`タブが ${cut.length} 個隠れている`);
+    if (!cut.length && [...nav.querySelectorAll('.tabs-more')].some(seen)) bad.push('全部見えているのに続きの矢印が出ている');
+    if (width >= WIDE && style === 'top' && !nav.closest('.app-header')) bad.push('タブがヘッダーの中にない');
+    if (width >= WIDE && style === 'top') {
+      const tools = doc.querySelector('.header-tools').getBoundingClientRect();
+      if (tools.left < box.right && tools.top < box.bottom && tools.bottom > box.top) bad.push('タブと右上のボタンが重なる');
+    }
+    return bad;
+  }
+
+  window.pcCheck = async () => {
+    if (location.port !== TEST_PORT) return `見本データの画面（ポート ${TEST_PORT}）でだけ動かす`;
+    if (!matchMedia('(hover: hover) and (pointer: fine)').matches) return 'PC の表示（マウス）にしてから動かす';
+    const before = document.documentElement.dataset.tabs;
+    const f = await openFrame();
+    const doc = f.contentDocument;
+    const report = { 版: doc.getElementById('app-version').textContent, 直す: [] };
+    for (const style of ['top', 'side']) {
+      doc.querySelector(`[data-tab-style="${style}"]`).click();
+      for (const width of WIDTHS) {
+        f.style.width = `${width}px`;
+        await settle(f.contentWindow);
+        await wait(50);
+        for (const b of [...doc.querySelectorAll('#tabs button')].filter(seen)) {
+          b.click();
+          await wait(20);
+          const over = doc.documentElement.scrollWidth - f.contentWindow.innerWidth;
+          const bad = [...checkTabs(doc, width, style), ...(over > 0 ? [`横に ${over}px はみ出す`] : [])];
+          for (const text of bad) report.直す.push(`${style}・幅${width}・${b.dataset.tab}：${text}`);
+        }
+      }
+    }
+    doc.querySelector(`[data-tab-style="${before}"]`).click();
+    f.remove();
+    report.結果 = report.直す.length ? `直す所 ${report.直す.length} 件` : '合格';
+    return JSON.stringify(report, null, 1);
+  };
+})();

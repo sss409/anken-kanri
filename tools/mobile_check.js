@@ -1,11 +1,14 @@
 // スマホでの使用感をまとめて測る。画面（index.html・style.css・js）を変えたら、公開の前に必ず動かす。
 // 使い方：確認用のサーバー（ポート 8771・見本データだけ）を幅 375 で開き、ページの中で次を実行する。約 30 秒。
 //   (0, eval)(await (await fetch('tools/mobile_check.js', { cache: 'reload' })).text()); await mobileCheck()
+// 終わるまで同じ呼び出しの中で待つ（離れると確認用ブラウザーが画面を描かなくなり、測れない）。
 // 進み具合のボタンを実際に押すので、見本データの画面でだけ動く。
 (() => {
   const TEST_PORT = '8771';
   const MIN_TAP = 32; // これより小さいボタンは押しにくい（px）
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // 次に画面が描かれるまで待つ。裏に回った画面では描かれないので、5 秒で false を返す
+  const frame = () => Promise.race([new Promise((r) => requestAnimationFrame(() => r(true))), wait(5000).then(() => false)]);
   const nav = () => document.getElementById('tabs');
   const view = () => document.querySelector('.view.active');
   const seen = (el) => el.getClientRects().length > 0;
@@ -62,12 +65,16 @@
     const bad = [];
     const n = nav();
     const rest = n.scrollWidth - n.clientWidth;
-    const on = (side) => n.querySelector(`[data-more="${side}"]`).classList.contains('on');
+    const on = (side) => n.querySelector(`[data-more="${side}"]`).getClientRects().length > 0;
     const keep = n.scrollLeft;
     for (const [at, left, right] of [[0, false, rest > 4], [rest, rest > 4, false]]) {
       n.scrollLeft = at;
       const ok = () => on('left') === left && on('right') === right;
-      for (let i = 0; i < 40 && !ok(); i++) await wait(100); // スクロールの合図は、描き直しの遅い画面では遅れて届く
+      // スクロールの合図は、画面が描かれる時に届く。時間でなく、描かれた回数で待つ
+      for (let i = 0; i < 6 && !ok(); i++) {
+        if (!await frame()) return ['画面が描かれていないので、続きの印を測れない（画面を表に出して、もう一度動かす）'];
+        await wait(50);
+      }
       if (!ok()) bad.push(`タブを ${Math.round(at)}px 送った時の続きの印が合わない`);
       if (rest <= 4) continue;
       const box = n.getBoundingClientRect();

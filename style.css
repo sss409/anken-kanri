@@ -1213,6 +1213,13 @@ button.publish-tag { cursor: pointer; }
 .work-row input, .work-row select { min-width: 0; }
 .work-times { display: flex; align-items: center; gap: 4px; }
 .work-min { font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* 「左に縦」で窓が細い時は、帯の分だけ中身が狭い。案件とメモを2段目に下ろして収める */
+@media (min-width: 641px) and (max-width: 800px) {
+  html[data-tabs="side"] .work-row { grid-template-columns: minmax(0, 1fr) auto 70px auto; }
+  html[data-tabs="side"] .work-row .work-del { grid-column: 4; grid-row: 1; }
+  html[data-tabs="side"] .work-row .work-in-project { grid-column: 1; grid-row: 2; }
+  html[data-tabs="side"] .work-row .work-in-memo { grid-column: 2 / -1; grid-row: 2; }
+}
 @media (max-width: 640px) {
   .tabs button.running::after { width: 5px; height: 5px; margin-left: 2px; }
   .app-header { flex-wrap: wrap; row-gap: 6px; }
@@ -1655,11 +1662,10 @@ html.private #view-archive :is(#ar-dir, #ar-q) { -webkit-text-security: disc; }
   .tabs button { position: relative; }
   /* 横に続きがある印：入り切らない時は端のタブを半分だけ見せ、その上に矢印を重ねる（場所は取らない）。押すと続きへ送る */
   html[data-tabs="top"] .tabs.peek button { min-width: calc((100vw - 34px) / 5.5); }
-  html[data-tabs="top"] .tabs-more {
+  html[data-tabs="top"] .tabs-more:not([hidden]) {
     --more: 36px; display: grid; align-items: center; position: sticky; z-index: 1; flex: 0 0 var(--more); align-self: stretch;
-    color: var(--accent); opacity: 0; pointer-events: none; transition: opacity .15s;
+    color: var(--accent); cursor: pointer;
   }
-  html[data-tabs="top"] .tabs-more.on { opacity: 1; pointer-events: auto; }
   .tabs-more[data-more="left"] { left: -4px; margin-right: calc(-1 * var(--more)); justify-items: start; background: linear-gradient(to left, transparent, var(--surface) 55%); }
   .tabs-more[data-more="right"] { right: -4px; margin-left: calc(-1 * var(--more)); justify-items: end; background: linear-gradient(to right, transparent, var(--surface) 55%); }
   .tabs-more svg { stroke-width: 2.8; }
@@ -1677,6 +1683,11 @@ html.private #view-archive :is(#ar-dir, #ar-q) { -webkit-text-security: disc; }
   html[data-tabs="side"] .tab-group:not(:has(button:not(.tab-off, [hidden]))) { display: none; }
   html[data-tabs="side"] .tab-group:has(button:not(.tab-off, [hidden])) ~ .tab-group::before { display: block; width: auto; height: 1px; margin: 5px 8px; }
   html[data-tabs="side"] .tabs button { min-width: 0; min-height: 52px; padding: 6px 0; font-size: 10px; }
+}
+
+/* PC の窓を細くした時：指で押さないので、タブを詰めて全部見せる（スマホの決まりをそのまま使わない） */
+@media (max-width: 860px) and (hover: hover) and (pointer: fine) {
+  html[data-tabs="top"] .tabs button { min-width: 0; padding: 6px 3px; }
 }
 
 /* ---------- スマホで押した時に動かない（0.56.1）。:hover は押した後も残るので、マウスのある端末だけに付ける ---------- */

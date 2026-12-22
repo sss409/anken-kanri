@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.56.4';
+const APP_VERSION = '0.56.5';
 
 const $ = (id) => document.getElementById(id);
 
@@ -531,38 +531,47 @@ function applyTabs() {
     const name = (b.querySelector('.label-long') ?? b).textContent.trim();
     return `<button type="button" class="tab-pick" data-tab-pick="${b.dataset.tab}" aria-pressed="${on}">${on ? '✓ ' : ''}${esc(name)}</button>`;
   }).join('');
-  markMoreTabs();
+  fitTabs();
 }
 
 // ---------- タブの形（横に並べる／左に縦のメニュー。0.56.0） ----------
 
-const TAB_MIN = 56;  // スマホの下のタブ 1 つの一番狭い幅（style.css と同じ）
-const MORE_W = 36;   // 続きの印の幅（style.css の --more と同じ）
+const MORE_W = 36; // 続きの印の幅（style.css の --more と同じ）
+const MOUSE = matchMedia('(hover: hover) and (pointer: fine)'); // PC（マウス）。窓が細くてもスマホとは分けて考える
 
-// スマホの下のタブに、左右へまだ続きがある印を出す（0.56.4）
+// 下のタブが全部入るかを見て、入らないスマホだけ、端のタブが途中で切れる幅にする（続きに気づけるように）
+function fitTabs() {
+  const nav = $('tabs');
+  const at = nav.scrollLeft;
+  nav.classList.remove('peek');
+  const over = nav.scrollWidth > nav.clientWidth + 4;
+  nav.classList.toggle('peek', over && PHONE.matches && !MOUSE.matches && document.documentElement.dataset.tabs === 'top');
+  nav.scrollLeft = at;
+  markMoreTabs();
+}
+
+// 下のタブが入り切らない時だけ、続きのある側に印を出す（0.56.4）。全部見えている時と、上・左に並ぶ時は出さない
 function markMoreTabs() {
   const nav = $('tabs');
-  const bar = PHONE.matches && document.documentElement.dataset.tabs === 'top';
-  nav.classList.toggle('peek', bar && shownTabs().length * TAB_MIN > nav.clientWidth);
   const rest = nav.scrollWidth - nav.clientWidth;
-  nav.querySelector('[data-more="left"]').classList.toggle('on', bar && nav.scrollLeft > 4);
-  nav.querySelector('[data-more="right"]').classList.toggle('on', bar && nav.scrollLeft < rest - 4);
+  const bar = PHONE.matches && document.documentElement.dataset.tabs === 'top' && rest > 4;
+  nav.querySelector('[data-more="left"]').hidden = !(bar && nav.scrollLeft > 4);
+  nav.querySelector('[data-more="right"]').hidden = !(bar && nav.scrollLeft < rest - 4);
 }
 $('tabs').addEventListener('scroll', markMoreTabs, { passive: true });
 $('tabs').addEventListener('click', (e) => {
   const more = e.target.closest('.tabs-more');
   if (more) $('tabs').scrollBy({ left: $('tabs').clientWidth * (more.dataset.more === 'left' ? -0.7 : 0.7), behavior: 'smooth' });
 });
-window.addEventListener('resize', markMoreTabs);
+window.addEventListener('resize', fitTabs);
 
 // 横（「左に縦」の時は縦）に送るタブで、開いているタブが端に隠れている時だけ、見える所まで送る（見えている時は動かさない）
 function revealActiveTab() {
   const nav = $('tabs');
   const b = nav.querySelector('button.active');
   if (!b) return;
-  markMoreTabs();
   const pad = 5; // 端の角丸と枠にかからない分
-  const padX = nav.classList.contains('peek') ? MORE_W : pad; // 続きの印の下に隠さない
+  const padX = nav.querySelector('.tabs-more:not([hidden])') ? MORE_W : pad; // 続きの印の下に隠さない
   const n = nav.getBoundingClientRect();
   const box = { left: n.left + padX, right: n.right - padX, top: n.top + pad, bottom: n.bottom - pad };
   const r = b.getBoundingClientRect();
@@ -582,7 +591,7 @@ function placeTabs() {
   if (fixed === (nav.parentElement !== header)) return;
   if (fixed) header.after(nav); else header.querySelector('h1').after(nav);
 }
-PHONE.addEventListener('change', () => { placeTabs(); revealActiveTab(); });
+PHONE.addEventListener('change', () => { placeTabs(); fitTabs(); revealActiveTab(); });
 
 // 最初の決定は画面の幅と同じく index.html の先頭。見た目は style.css の data-tabs で変わる
 function applyTabStyle() {
@@ -590,6 +599,7 @@ function applyTabStyle() {
   document.documentElement.dataset.tabs = side ? 'side' : 'top';
   for (const b of $('tab-style-seg').querySelectorAll('button')) b.classList.toggle('active', (b.dataset.tabStyle === 'side') === side);
   placeTabs();
+  fitTabs();
   revealActiveTab();
   window.dispatchEvent(new Event('resize')); // 中身の幅が変わるので、時間線などを描き直す
 }
