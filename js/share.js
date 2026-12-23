@@ -3,10 +3,11 @@
 //   settings.shareText … 投稿の文のひな形。無ければ SHARE_TEXT
 // 投稿はしない（X の画面を開くだけ。押すのはオーナー）。公開の記録そのものは publish.js
 
-const SHARE_TEXT = 'こちら編集させていただきました！\n\n{題}\n{クライアント}さん';
+const SHARE_TEXT = 'こちら編集させていただきました！\n\n{題}';
 const SHARE_RECENT = 14;  // 知らせとタブの数に入れる、公開からの日数（古い物をまとめて知らせない）
 const SHARE_LIMIT = 280;  // X の 1 投稿の長さ（全角は 2、URL は 23 と数える）
 const SHARE_URL_LEN = 24; // URL と、その前の空白
+const SHARE_VIA_LEN = 13; // YouTube の時に X が最後に足す「 @YouTubeより」
 
 const shareView = { filter: 'todo', focus: null, news: [], pending: null }; // news＝上の帯で知らせている案件、pending＝通知から開いたが、まだ同期で届いていない案件
 
@@ -25,8 +26,9 @@ function shareText(p, site) {
   // X の投稿は、文がそのまま題になっている（引用で見える）ので入れない
   let title = site === 'x' ? '' : (p.published[site].title ?? '').trim();
   const fill = (t) => base.replaceAll('{クライアント}', p.client).replaceAll('{題}', t).replace(/\n{3,}/g, '\n\n').trim();
+  const max = SHARE_LIMIT - SHARE_URL_LEN - (site === 'youtube' ? SHARE_VIA_LEN : 0);
   let text = fill(title);
-  while (title && shareLength(text) + SHARE_URL_LEN > SHARE_LIMIT) {
+  while (title && shareLength(text) > max) {
     title = [...title].slice(0, -2).join('').replace(/…$/, '');
     text = fill(title ? `${title}…` : '');
   }
@@ -34,8 +36,11 @@ function shareText(p, site) {
 }
 
 function shareUrl(p, site) {
-  const q = `text=${encodeURIComponent(shareText(p, site))}&url=${encodeURIComponent(parsePublishUrl(p.published[site].url).url)}`;
-  return `https://x.com/intent/post?${q}`;
+  const url = parsePublishUrl(p.published[site].url).url.replace('//www.', '//');
+  const q = `url=${encodeURIComponent(url)}&text=${encodeURIComponent(shareText(p, site))}`;
+  // YouTube の共有ボタンと同じ形にする（最後に「@YouTubeより」が付く）
+  const via = site === 'youtube' ? `&via=YouTube&related=${encodeURIComponent('YouTube,YouTubeTrends,YTCreators')}` : '';
+  return `https://x.com/intent/post?${q}${via}`;
 }
 
 function shareButton(p, site, label, cls) {
