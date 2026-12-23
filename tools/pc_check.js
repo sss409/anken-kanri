@@ -8,7 +8,8 @@
   const MIN_WIDTHS = [560, 900, 1280]; // タブの大きさ「最小」で測る幅
   const WIDE = 861; // これ以上の幅では、タブを上か左に出す
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const seen = (el) => el.getClientRects().length > 0;
+  // 閉じた折りたたみ（details）の中は、位置があっても画面には出ていない（0.62.0）
+  const seen = (el) => el.getClientRects().length > 0 && el.checkVisibility();
 
   // 幅を変えた後、画面の描き直しが 2 回済むまで待つ（合図が遅れて届く画面でも、変わる途中を測らない）
   const settle = (win) => Promise.race([wait(4000), new Promise((r) => win.requestAnimationFrame(() => win.requestAnimationFrame(r)))]);

@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.61.0';
+const APP_VERSION = '0.62.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -103,6 +103,7 @@ function setData(data) {
   if (data.settings !== undefined) saveSettingsLocal(data.settings);
   if (state.editingId && !byId(state.editingId)) { resetForm(); closeSheet(); }
   renderAll();
+  checkNewPublished();
   if (settingsOpen()) { renderTrash(); renderRecurList(); }
   refreshQueuedIcons();
   setTimeout(() => fillRecurring().catch(() => {}), 0); // 同期で入った決まりの分を足す
@@ -661,11 +662,13 @@ function renderAll() {
   if (state.tab === 'prices') renderPricesTab();
   if (state.tab === 'director') renderDirector();
   if (state.tab === 'work') renderWork();
+  if (state.tab === 'share') renderShare();
   if (state.tab === 'archive') Archive.render();
   ClientSetup.refresh();
   // 記録している間は、どのタブにいてもタブの印と上の帯で分かるように
   $('tabs').querySelector('[data-tab="work"]')?.classList.toggle('running', !!workRunning());
   renderWorkStrip();
+  renderShareNews();
 }
 
 // ---------- 入力フォーム ----------
@@ -2621,6 +2624,7 @@ function openSettings() {
   renderTrash();
   renderRecurList();
   renderWorkKindList();
+  renderShareNotify();
   openPage('settings-view');
 }
 
@@ -2815,6 +2819,8 @@ function bindGlobal() {
     if (r) { openRequest(r.dataset.request); return; }
     const pub = e.target.closest('[data-publish]');
     if (pub) { handlePublish(pub); return; }
+    const sh = e.target.closest('[data-share]');
+    if (sh) { handleShare(sh); return; }
     const od = e.target.closest('[data-open-detail]');
     if (od) { openDetail(od.dataset.openDetail); return; }
     const cs = e.target.closest('[data-client-setup]');
@@ -3061,6 +3067,7 @@ async function init() {
   bindExtraItems();
   bindEditorList();
   bindWork();
+  bindShare();
   Archive.init();
   ClientSetup.init();
   resetForm();
@@ -3079,6 +3086,8 @@ async function init() {
   applyTabs();
   const tabs = shownTabs();
   setTab(tabs.includes(tab) ? tab : tabs[0] ?? 'list');
+  checkNewPublished();
+  takeShareHash();
   loadLinkState();
   Link.onChange = () => { if (settingsOpen()) renderLink(); };
   bindPeers();

@@ -11,7 +11,8 @@
   const frame = () => Promise.race([new Promise((r) => requestAnimationFrame(() => r(true))), wait(5000).then(() => false)]);
   const nav = () => document.getElementById('tabs');
   const view = () => document.querySelector('.view.active');
-  const seen = (el) => el.getClientRects().length > 0;
+  // 閉じた折りたたみ（details）の中は、位置があっても画面には出ていない（0.62.0）
+  const seen = (el) => el.getClientRects().length > 0 && el.checkVisibility();
   const nameOf = (el) => el.id || el.textContent.trim().slice(0, 10) || el.className || el.tagName;
   const maxScroll = () => document.documentElement.scrollHeight - innerHeight;
 

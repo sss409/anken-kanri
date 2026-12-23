@@ -20,3 +20,20 @@ self.addEventListener('fetch', (e) => {
     }
   })());
 });
+
+// 公開の通知（js/share.js）を押した時。「X で共有」なら投稿画面を開き、ほかは実績公開タブを開く
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const { id, site, url } = e.notification.data ?? {};
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (e.action === 'share' && url) {
+      wins[0]?.postMessage({ type: 'share-done', id, site });
+      await self.clients.openWindow(url);
+      return;
+    }
+    if (!wins.length) { await self.clients.openWindow(`./${id ? `#share=${id}` : '#share'}`); return; }
+    wins[0].postMessage({ type: 'share-open', id });
+    await wins[0].focus();
+  })());
+});

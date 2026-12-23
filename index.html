@@ -45,6 +45,7 @@
         <button data-tab="work"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3 2"/></svg><span class="label-long">作業枠</span><span class="label-short">作業</span></button>
         <button data-tab="calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10.5h16M8.5 3.5V7M15.5 3.5V7"/></svg><span>カレンダー</span></button>
         <button data-tab="done"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM8.3 12.2l2.6 2.6 4.8-5.2"/></svg><span class="label-long">完了済み</span><span class="label-short">完了</span></button>
+        <button data-tab="share"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h3.5l7 4V6l-7 4zM18 9.2a4 4 0 0 1 0 5.6"/></svg><span class="label-long">実績公開</span><span class="label-short">実績</span></button>
         <button data-tab="archive" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5.5h17v13h-17zM10 9v6l5-3z"/></svg><span>配信</span></button>
       </div>
       <div class="tab-group" data-group="money">
@@ -333,6 +334,28 @@
       </div>
       <div id="done-list"></div>
     </section>
+
+    <!-- 公開された動画と、X への共有（js/share.js） -->
+    <section class="view" id="view-share">
+      <div class="view-head">
+        <h2>実績公開</h2>
+        <div class="segmented theme-seg" id="share-filter">
+          <button data-share-filter="todo">未共有</button>
+          <button data-share-filter="all">すべて</button>
+        </div>
+      </div>
+      <div class="share-cands" id="share-cands" hidden></div>
+      <div id="share-list"></div>
+      <details class="share-text-edit">
+        <summary>X の投稿の文を直す</summary>
+        <textarea id="share-text" rows="5" aria-label="X の投稿の文のひな形"></textarea>
+        <p class="muted">{クライアント} と {題} は、動画ごとの名前と題に置き換わります。動画の URL は最後に自動で付きます。</p>
+        <div class="share-btns">
+          <button type="button" class="small" data-share="save-text">保存</button>
+          <button type="button" class="ghost small" data-share="reset-text">初めの文に戻す</button>
+        </div>
+      </details>
+    </section>
   </main>
 
     <!-- 案件の追加・編集（「＋ 案件を追加」「編集」で開く全面の画面） -->
@@ -577,6 +600,13 @@
     <button id="update-later">✕ 閉じる</button>
   </div>
 
+  <div class="toast update-bar share-bar" id="share-bar" hidden>
+    <span id="share-bar-msg"></span>
+    <span id="share-bar-go"></span>
+    <button data-share="show">見る</button>
+    <button data-share="close" aria-label="知らせを閉じる">✕</button>
+  </div>
+
   <div class="toast" id="toast" hidden>
     <span id="toast-msg"></span>
     <button id="toast-undo">元に戻す</button>
@@ -787,6 +817,13 @@
         <div class="set-row">
           <div class="set-text">表示するタブ<small>押すと、出す・隠すが切り替わります（✓ が付いたタブだけ出ます。この端末だけ）。隠しても中のデータは消えません</small></div>
           <div class="tab-picks" id="tab-picks"></div>
+        </div>
+        <div class="set-row">
+          <div class="set-text">公開の通知<small>納品した動画の公開が見つかった時、アプリが裏にあっても端末の通知で知らせます（この端末だけ）。アプリを閉じている間は届きません。<span id="share-notify-state"></span></small></div>
+          <div class="segmented" id="share-notify-seg">
+            <button data-share-notify="off">オフ</button>
+            <button data-share-notify="on">オン</button>
+          </div>
         </div>
         <div class="set-row">
           <div class="set-text">プライベート表示<small>画面共有の時などに、クライアントの名前と金額を「●●●」「¥•••」で隠します（データはそのまま。この端末だけ）。ヘッダーの目のボタンでも切り替えられます</small></div>
@@ -1042,6 +1079,7 @@
   <script src="js/work.js"></script>
   <script src="js/private.js"></script>
   <script src="js/publish.js"></script>
+  <script src="js/share.js"></script>
   <script src="js/archive-core.js"></script>
   <script src="js/archive.js"></script>
   <script src="js/client-setup.js"></script>
