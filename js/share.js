@@ -18,13 +18,16 @@ const isShareRecent = (p) => { const d = shareDay(p); return !d || diffDays(d.sl
 
 // ---------- 投稿の文 ----------
 
+// 題のタグの直し：オーバーウォッチは #ow でなく #ow2 が正しい（YouTube の題が #ow の動画がある）
+const shareTags = (t) => t.replace(/[#＃]ow(?![\p{L}\p{N}_])/giu, '$&2');
+
 const shareLength = (s) => [...s].reduce((n, c) => n + (c.codePointAt(0) <= 0x10ff ? 1 : 2), 0);
 
 // 長さに収まるまで、題の後ろを削る
 function shareText(p, site) {
   const base = (state.settings?.shareText || SHARE_TEXT).trim();
   // X の投稿は、文がそのまま題になっている（引用で見える）ので入れない
-  let title = site === 'x' ? '' : (p.published[site].title ?? '').trim();
+  let title = site === 'x' ? '' : shareTags(p.published[site].title ?? '').trim();
   const fill = (t) => base.replaceAll('{クライアント}', p.client).replaceAll('{題}', t).replace(/\n{3,}/g, '\n\n').trim();
   const max = SHARE_LIMIT - SHARE_URL_LEN - (site === 'youtube' ? SHARE_VIA_LEN : 0);
   let text = fill(title);
