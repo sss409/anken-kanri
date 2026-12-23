@@ -46,6 +46,9 @@ function shareUrl(p, site) {
   return `https://x.com/intent/post?${q}${via}`;
 }
 
+// X に上がった動画は、元の投稿の引用にする（文の最後が投稿の URL なら、X が引用として出す。後ろに何も足さない）
+const shareLabel = (site) => (site === 'x' ? 'X で引用' : 'X で共有');
+
 function shareButton(p, site, label, cls) {
   return `<a class="${cls}" href="${esc(shareUrl(p, site))}" target="_blank" rel="noopener noreferrer" data-share="open" data-id="${p.id}" data-site="${site}">${label}</a>`;
 }
@@ -58,7 +61,7 @@ function shareCard(p) {
   const v = p.published[main];
   const act = (name, label) => `<button type="button" class="ghost small" data-share="${name}" data-id="${p.id}">${label}</button>`;
   const done = p.shared?.at;
-  const more = sites.slice(1).map((s) => shareButton(p, s, `${PUBLISH_SITE[s]} の方を共有`, 'btn-link small')).join('');
+  const more = sites.slice(1).map((s) => shareButton(p, s, (s === 'x' ? 'X の投稿を引用' : `${PUBLISH_SITE[s]} の方を共有`), 'btn-link small')).join('');
   return `<li class="share-card${shareView.focus === p.id ? ' focus' : ''}" data-share-card="${p.id}">
       ${videoThumb({ ...(findClientVideo(p.client, v.id) ?? {}), ...v }, main)}
       <div class="share-main">
@@ -66,7 +69,7 @@ function shareCard(p) {
         <div class="muted share-client">${clientIconHtml(p.client, 'row')}<span>${esc(p.client)}</span></div>
         <div class="share-tags">${sites.map((s) => publishLink(p.published[s], s, 'publish-tag on')).join('')}</div>
         <div class="share-btns">
-          ${shareButton(p, main, done ? 'もう一度 X で共有' : 'X で共有', `btn-link share-go${done ? ' again' : ''}`)}${more}
+          ${shareButton(p, main, `${done ? 'もう一度 ' : ''}${shareLabel(main)}`, `btn-link share-go${done ? ' again' : ''}`)}${more}
           ${done ? `<span class="muted">${shortDate(localDay(done))} 共有済み</span>${act('undo', '未共有に戻す')}` : act('mark', '共有済みにする')}
         </div>
       </div></li>`;
@@ -111,7 +114,7 @@ function renderShareNews() {
   if (!news.length) return;
   const one = news.length === 1 ? news[0] : null;
   $('share-bar-msg').textContent = one ? `${one.client}「${one.title || '（題なし）'}」が公開されました` : `${news.length} 本の動画が公開されました`;
-  $('share-bar-go').innerHTML = one ? shareButton(one, publishedSites(one)[0], 'X で共有', 'share-bar-link') : '';
+  $('share-bar-go').innerHTML = one ? shareButton(one, publishedSites(one)[0], shareLabel(publishedSites(one)[0]), 'share-bar-link') : '';
 }
 
 function openShareTab(id = null) {
@@ -155,7 +158,7 @@ async function notifyPublished(list) {
   await reg.showNotification(one ? '動画が公開されました' : `${list.length} 本の動画が公開されました`, {
     body, icon: 'icons/icon-192.png', tag: `share-${one ? one.id : 'many'}`,
     data: { id: one?.id ?? null, site: one ? publishedSites(one)[0] : null, url: one ? shareUrl(one, publishedSites(one)[0]) : null },
-    actions: one && !secret ? [{ action: 'share', title: 'X で共有' }] : [],
+    actions: one && !secret ? [{ action: 'share', title: shareLabel(publishedSites(one)[0]) }] : [],
   });
 }
 
