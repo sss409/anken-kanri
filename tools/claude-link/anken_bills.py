@@ -92,6 +92,102 @@ def tax_lines(d: dict) -> list[tuple]:
     return [('合計金額', d['total']), (f'うち消費税（{t["rate"]}%）', t['amount'])]
 
 
+# ---------- 源泉徴収税額・インボイス調整費（0.66.0。js/billing.js と同じ計算） ----------
+
+ADJUST_MODES = ('none', 'rate', 'yen')
+ADJUST_RATE = 30
+
+
+def _whole(v, fallback: int, most: int) -> int:
+    try:
+        return min(most, max(0, math.floor(float(v))))
+    except (TypeError, ValueError, OverflowError):
+        return fallback
+
+
+def cut_of(x: dict | None) -> dict:
+    """差し引く物の決め方だけを読む（設定・控え・請求の記録のどれからでも）"""
+    x = x or {}
+    return {'withhold': bool(x.get('withhold')), 'adjust': x.get('adjust') if x.get('adjust') in ADJUST_MODES else 'none',
+            'rate': _whole(x.get('rate'), ADJUST_RATE, 100), 'yen': _whole(x.get('yen'), 0, 10 ** 9)}
+
+
+def has_cut(cut: dict) -> bool:
+    return cut['withhold'] or cut['adjust'] != 'none'
+
+
+def bill_options_of(settings: dict, client: str) -> dict:
+    o = ((settings or {}).get('billOptions') or {}).get(client) or {}
+    return {'group': o.get('group') is not False, **cut_of(o)}
+
+
+def withholding_of(base) -> int:
+    """報酬の源泉徴収税額：100 万円まで 10.21%、超えた分は 20.42%。1 円未満は切り捨て"""
+    return math.floor(base * 1021 / 10000) if base <= 1000000 else math.floor((base - 1000000) * 2042 / 10000) + 102100
+
+
+def bill_amounts(total, mode: str, cut: dict) -> dict:
+    """請求書 1 枚の額。total は差し引いた後（振り込まれる額）、cut.gross が引く前の合計"""
+    d = with_tax(total, mode)
+    if not has_cut(cut):
+        return d
+    tax = d['tax']['amount'] if d.get('tax') else math.floor(total * TAX_RATE / (100 + TAX_RATE))
+    adjust = min(d['total'], {'none': 0, 'rate': math.floor(tax * cut['rate'] / 100), 'yen': cut['yen']}[cut['adjust']])
+    withhold = withholding_of(d['tax']['subtotal'] if d.get('tax') else total) if cut['withhold'] else 0
+    return {**d, 'total': d['total'] - adjust - withhold,
+            'cut': {**{k: cut[k] for k in ('withhold', 'adjust', 'rate', 'yen')}, 'gross': d['total'], 'adjustAmount': adjust, 'withholdAmount': withhold}}
+
+
+NET_LABEL = '差引ご請求額'
+
+
+def total_lines(d: dict) -> list[tuple]:
+    """用紙と CSV の合計の行。差し引く物があれば、その下に引く額と差引後の額を足す"""
+    c = d.get('cut')
+    if not c:
+        return tax_lines(d)
+    lines = tax_lines({**d, 'total': c['gross']})
+    if c['adjust'] != 'none':
+        lines.append((f'インボイス調整費（消費税の{c["rate"]}%）' if c['adjust'] == 'rate' else 'インボイス調整費', -c['adjustAmount']))
+    if c['withhold']:
+        lines.append(('源泉徴収税額', -c['withholdAmount']))
+    return [*lines, (NET_LABEL, d['total'])]
+
+
+def bill_cut(b: dict, settings: dict) -> dict:
+    """まだ請求していない分は今の設定、請求した分はその時の扱いのまま"""
+    return cut_of(((settings or {}).get('billOptions') or {}).get(b['client'])) if b['type'] == 'open' else cut_of(b.get('cut'))
+
+
+def bill_amount_of(b: dict, total, settings: dict) -> int:
+    return bill_amounts(total, bill_tax_mode(b, settings), bill_cut(b, settings))['total']
+
+
+def snapshot_cut(snap: dict | None) -> dict:
+    return cut_of(((snap or {}).get('data') or {}).get('cut'))
+
+
+def group_items(rows: list[dict], month: str | None) -> list[dict]:
+    """明細の行をまとめる。rows = [{key, name, item}]。同じ key が 2 件以上なら name の 1 行にし、数量と金額を足す"""
+    size = {}
+    for r in rows if month else []:
+        if r['key']:
+            size[r['key']] = size.get(r['key'], 0) + 1
+    if any(n > 1 for n in size.values()):   # まとめる時は、動画の行を先に、追加料金を後に置く
+        rows = sorted(rows, key=lambda r: bool(r['key'] and r['key'][0] == 'x'))
+    made, items = {}, []
+    for r in rows:
+        if size.get(r['key'], 0) < 2:
+            items.append(r['item'])
+        elif r['key'] in made:
+            made[r['key']]['qty'] += r['item']['qty'] or 0
+            made[r['key']]['amount'] += r['item']['amount']
+        else:
+            made[r['key']] = {**r['item'], 'name': r['name'], 'qty': r['item']['qty'] or 0}
+            items.append(made[r['key']])
+    return [{'no': i + 1, **it} for i, it in enumerate(items)]
+
+
 def snapshot_tax_mode(snap: dict | None) -> str:
     return tax_mode_of({'taxMode': (((snap or {}).get('data') or {}).get('tax') or {}).get('mode')})
 
@@ -120,15 +216,17 @@ def bills_of(projects, invoices, month: str, client: str) -> list[dict]:
         single = max(p['invoicedAt'] for p in mine) if all(p.get('invoicedAt') for p in mine) else None
         bills.append({'type': 'month', 'no': no, 'key': r['key'], 'projects': mine,
                       'invoicedAt': r.get('invoicedAt') or single, 'paidAt': r.get('paidAt'), 'pendingSync': r.get('_pending'),
-                      'taxMode': snapshot_tax_mode(r['snapshot']) if r.get('invoicedAt') and r.get('snapshot') else tax_mode_of(r)})
+                      'taxMode': snapshot_tax_mode(r['snapshot']) if r.get('invoicedAt') and r.get('snapshot') else tax_mode_of(r),
+                      'client': client, 'cut': snapshot_cut(r['snapshot']) if r.get('invoicedAt') and r.get('snapshot') else cut_of(r.get('billCut'))})
     for p in [x for x in rest if is_active(x)]:
         bills.append({'type': 'project', 'no': None, 'key': None, 'projects': [p], 'invoicedAt': p.get('invoicedAt'),
                       'paidAt': p.get('paidAt'), 'pendingSync': p.get('_pending'),
-                      'taxMode': snapshot_tax_mode(p.get('invoiceSnapshot')) if p.get('invoicedAt') else 'none'})
+                      'taxMode': snapshot_tax_mode(p.get('invoiceSnapshot')) if p.get('invoicedAt') else 'none',
+                      'client': client, 'cut': snapshot_cut(p.get('invoiceSnapshot')) if p.get('invoicedAt') else cut_of(None)})
     rest = [p for p in rest if not is_active(p)]
     if rest:
         no = next(n for n in range(1, 999) if n not in used)
-        bills.append({'type': 'open', 'no': no, 'key': bill_key(month, client, no), 'projects': rest,
+        bills.append({'type': 'open', 'no': no, 'key': bill_key(month, client, no), 'client': client, 'projects': rest,
                       'invoicedAt': None, 'paidAt': None, 'pendingSync': None})
     return bills
 
@@ -152,10 +250,13 @@ def apply_invoice(projects, inv: dict, settings: dict, patch: dict, slips: bool 
     if not is_active(r):
         r['projectIds'] = None
         r['taxMode'] = None
+        r['billCut'] = None
         return
     if (patch.get('after') or {}).get('snapshot'):
         r['taxMode'] = snapshot_tax_mode(r['snapshot'])
+        r['billCut'] = snapshot_cut(r['snapshot'])
     elif not was_active:   # 請求した時の税の扱いを残す
         r['taxMode'] = tax_mode_of(settings)
+        r['billCut'] = cut_of(((settings or {}).get('billOptions') or {}).get(client))
     if slips and not was_active and not isinstance(r.get('projectIds'), list):
         r['projectIds'] = [p['id'] for p in ready_to_bill(opened, settings)]

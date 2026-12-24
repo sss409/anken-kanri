@@ -62,7 +62,7 @@ def private_words(data: dict) -> dict:
             out.setdefault(s, kind)
 
     names = [p.get('client') for p in data['projects']] + [p.get('editor') for p in data['projects']]
-    for key in ('clientPrices', 'clientColors', 'clientLinks', 'clientIconFrom', 'clientFolders', 'clientVideos', 'billingRules', 'honorifics', 'addressees'):
+    for key in ('clientPrices', 'clientColors', 'clientLinks', 'clientIconFrom', 'clientFolders', 'clientVideos', 'billingRules', 'honorifics', 'addressees', 'billOptions'):
         names += list(st.get(key) or {})
     names += list((st.get('addressees') or {}).values()) + list(st.get('editors') or []) + [st.get('myName')]
     names += [v.get('editor') for v in (st.get('clientPrices') or {}).values()]

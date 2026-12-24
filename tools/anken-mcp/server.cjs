@@ -85,8 +85,7 @@ function buildApp(read, versionText) {
     todayStr: get('todayStr'),
     newId: get('newId'),
     billsOf: get('billsOf'),
-    withTax: get('withTax'),
-    billTaxMode: get('billTaxMode'),
+    billAmountOf: get('billAmountOf'),
     autoBilling: get('autoBilling'),
   };
 }
@@ -476,8 +475,8 @@ const TOOLS = [
         // 同じ月に請求書が 2 枚以上ある時は、1 枚ずつの金額と状態を並べる
         const says = (b) => (b.paidAt ? `入金済み ${b.paidAt}` : b.invoicedAt ? `請求書送付 ${b.invoicedAt}` : '請求前');
         const bills = App.billsOf(data.projects, data.invoices, month, client);
-        // 請求書の額（消費税の扱いも入れる）
-        const sumOf = (b) => App.withTax(b.projects.reduce((s, p) => s + App.amountOf(p), 0), App.billTaxMode(b, data.settings)).total;
+        // 請求書の額（消費税・源泉徴収税額・インボイス調整費も入れる）
+        const sumOf = (b) => App.billAmountOf(b, b.projects.reduce((s, p) => s + App.amountOf(p), 0), data.settings);
         const billed = bills.reduce((s, b) => s + sumOf(b), 0);
         total += billed;
         const state = bills.length === 1 ? says(bills[0])

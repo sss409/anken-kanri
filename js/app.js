@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.65.0';
+const APP_VERSION = '0.66.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1828,10 +1828,10 @@ function billButtons(b) {
   return `<div class="status-pair">${make}${issued}${btn('paidAt', '入金済', '振込 未確認')}</div>`;
 }
 
-// 請求書 1 枚の額（消費税の扱いも入れる）
-const billTotal = (b) => withTax(b.projects.reduce((s, p) => s + amountOf(p), 0), billTaxMode(b, state.settings)).total;
-// 消費税を足した時だけ、税抜の額を小さく添える
-const untaxedNote = (billed, total) => (billed === total ? '' : `<small class="untaxed">税抜 ${yen(total)}</small>`);
+// 請求書 1 枚の額（消費税・源泉徴収税額・インボイス調整費も入れた、振り込まれる額）
+const billTotal = (b) => billAmountOf(b, b.projects.reduce((s, p) => s + amountOf(p), 0), state.settings);
+// 消費税を足した・源泉徴収などを引いた時だけ、元の額を小さく添える
+const untaxedNote = (billed, total) => (billed === total ? '' : `<small class="untaxed">${billed > total ? '税抜' : '明細の計'} ${yen(total)}</small>`);
 const billStateOf = (b) => (b.paidAt ? 'paid' : b.invoicedAt ? 'wait' : 'none');
 const BILL_STATE_LABEL = { none: '未請求', wait: '入金待ち', paid: '入金済' };
 const billTag = (b) => `<span class="bill-state ${billStateOf(b)}">${BILL_STATE_LABEL[billStateOf(b)]}</span>`;

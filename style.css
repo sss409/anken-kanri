@@ -632,6 +632,10 @@ body.invoice-open .fab { display: none; }
 #iv-pick-list { display: flex; flex-direction: column; gap: 8px; max-height: 240px; overflow-y: auto; }
 #iv-pick-list label { flex-direction: row; align-items: center; gap: 8px; font-size: 13px; color: var(--text); font-weight: normal; cursor: pointer; }
 #iv-pick-list input { width: auto; flex: none; margin: 0; }
+.iv-form .iv-check { flex-direction: row; align-items: flex-start; gap: 8px; min-height: 32px; font-size: 13px; color: var(--text); font-weight: normal; cursor: pointer; }
+.iv-form label[hidden] { display: none; }
+.iv-form .iv-check input { width: auto; flex: none; margin: 3px 0 0; }
+.iv-check small { display: block; font-size: 11px; color: var(--muted); }
 #iv-pick-list .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 #iv-pick-list .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .iv-hint { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.6; }

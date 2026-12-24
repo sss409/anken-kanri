@@ -687,6 +687,27 @@
             <button type="button" data-tax="in">込み（内税）</button>
           </div>
         </div>
+        <fieldset class="iv-group" id="iv-options">
+          <legend>このクライアントの請求のしかた <small>（次からも同じ）</small></legend>
+          <label class="iv-check" id="iv-group-row"><input type="checkbox" id="iv-group">
+            <span>同じ単価の動画を1行にまとめる<small>例：12月分動画制作費 shorts ／ 数量 14</small></span></label>
+          <label class="iv-check"><input type="checkbox" id="iv-withhold">
+            <span>源泉徴収税額を引く<small>法人あて。税抜の10.21%（100万円を超えた分は20.42%）</small></span></label>
+          <div class="field">
+            <label>インボイス調整費 <small>（取引先と決めた分を引く）</small></label>
+            <div class="segmented tax-seg" id="iv-adjust">
+              <button type="button" data-adjust="none">なし</button>
+              <button type="button" data-adjust="rate">消費税の割合</button>
+              <button type="button" data-adjust="yen">金額</button>
+            </div>
+          </div>
+          <label id="iv-adjust-rate-row" hidden>消費税の何%を引くか
+            <input id="iv-adjust-rate" type="number" min="0" max="100" step="1" inputmode="numeric">
+          </label>
+          <label id="iv-adjust-yen-row" hidden>引く金額（円）
+            <input id="iv-adjust-yen" type="number" min="0" step="1" inputmode="numeric" placeholder="例：1000">
+          </label>
+        </fieldset>
         <fieldset class="iv-group" id="iv-bank">
           <legend>お振込先</legend>
           <div class="row2">

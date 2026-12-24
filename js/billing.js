@@ -96,6 +96,105 @@ function taxLines(d) {
   return [['合計金額', d.total], [`うち消費税（${t.rate}%）`, t.amount]];
 }
 
+// ---------- 源泉徴収税額・インボイス調整費（0.66.0） ----------
+// クライアントごとの請求のしかた：settings.billOptions = { クライアント: { group, withhold, adjust, rate, yen } }
+//   group＝同じ単価の動画を 1 行にまとめる（決めていなければまとめる）、withhold＝源泉徴収税額を引く、
+//   adjust＝インボイス調整費（none／rate＝消費税の rate %／yen＝決まった額）
+// Claude 連携（anken_bills.py）も同じ計算。直したら両方そろえる
+
+const ADJUST_MODES = { none: 'なし', rate: '消費税の割合', yen: '金額' };
+const ADJUST_RATE = 30; // 免税事業者への支払いで、相手が控除できない消費税の割合（2026-10〜2028-09）
+
+const wholeNumber = (v, fallback, max) => {
+  const n = v == null || v === '' ? NaN : Number(v);
+  return Number.isFinite(n) ? Math.min(max, Math.max(0, Math.floor(n))) : fallback;
+};
+
+// 差し引く物の決め方だけを読む（設定・控え・請求の記録のどれからでも）
+const cutOf = (x) => ({
+  withhold: !!x?.withhold,
+  adjust: Object.hasOwn(ADJUST_MODES, x?.adjust ?? '') ? x.adjust : 'none',
+  rate: wholeNumber(x?.rate, ADJUST_RATE, 100),
+  yen: wholeNumber(x?.yen, 0, 1e9),
+});
+const hasCut = (cut) => cut.withhold || cut.adjust !== 'none';
+const billOptionsOf = (settings, client) => {
+  const o = settings?.billOptions?.[client];
+  return { group: o?.group !== false, ...cutOf(o) };
+};
+
+// 報酬の源泉徴収税額：100 万円まで 10.21%、超えた分は 20.42%。1 円未満は切り捨て
+const withholdingOf = (base) => (base <= 1e6 ? Math.floor((base * 1021) / 10000) : Math.floor(((base - 1e6) * 2042) / 10000) + 102100);
+
+// 請求書 1 枚の額。total は差し引いた後（振り込まれる額）、cut.gross が引く前の合計
+// 源泉徴収は、消費税を分けて書いた時は税抜の額にかける。インボイス調整費は源泉徴収の対象の額を変えない
+function billAmounts(sum, mode, cut) {
+  const d = withTax(sum, mode);
+  if (!hasCut(cut)) return d;
+  const tax = d.tax ? d.tax.amount : Math.floor((sum * TAX_RATE) / (100 + TAX_RATE));
+  const adjustAmount = Math.min(d.total, { none: 0, rate: Math.floor((tax * cut.rate) / 100), yen: cut.yen }[cut.adjust]);
+  const withholdAmount = cut.withhold ? withholdingOf(d.tax ? d.tax.subtotal : sum) : 0;
+  return { ...d, total: d.total - adjustAmount - withholdAmount, cut: { ...cut, gross: d.total, adjustAmount, withholdAmount } };
+}
+
+// 用紙と CSV の合計の行。差し引く物があれば、その下に引く額と差引後の額を足す
+const NET_LABEL = '差引ご請求額';
+function totalLines(d) {
+  const c = d.cut;
+  if (!c) return taxLines(d);
+  const lines = taxLines({ ...d, total: c.gross });
+  if (c.adjust !== 'none') lines.push([c.adjust === 'rate' ? `インボイス調整費（消費税の${c.rate}%）` : 'インボイス調整費', -c.adjustAmount]);
+  if (c.withhold) lines.push(['源泉徴収税額', -c.withholdAmount]);
+  return [...lines, [NET_LABEL, d.total]];
+}
+
+// 請求書 1 枚の差し引き：まだ請求していない分は今の設定、請求した分はその時の扱いのまま
+const billCut = (b, settings) => (b.type === 'open' ? cutOf(settings?.billOptions?.[b.client]) : cutOf(b.cut));
+const billAmountOf = (b, sum, settings) => billAmounts(sum, billTaxMode(b, settings), billCut(b, settings)).total;
+
+// ---------- 明細 ----------
+
+const projectLabel = (p) => p.title || `${KIND_LABEL[p.kind]}動画編集`;
+const GROUP_KIND = { short: 'shorts', long: '横動画' };
+
+// 1 案件 1 行。1分あたりの案件は「数量＝尺の合計（分）・単価＝1分あたり」
+function projectItem(p) {
+  const kind = KIND_LABEL[p.kind];
+  const perMin = isPerMinute(p);
+  const what = perMin ? `${kind}・${minutesOf(p)}分${p.count > 1 ? `×${p.count}本` : ''}` : kind;
+  return {
+    name: p.title ? `${p.title}（${what}）` : perMin ? `${projectLabel(p)}（${minutesOf(p)}分${p.count > 1 ? `×${p.count}本` : ''}）` : projectLabel(p),
+    qty: unitsOf(p), price: p.unitPrice, amount: baseAmountOf(p),
+  };
+}
+
+// 請求書の明細。groupMonth（"2026-12"）を渡すと、同じ種類・同じ単価の動画が 2 件以上ある時に
+// 「12月分動画制作費 shorts」の 1 行にまとめ、数量を本数の合計にする。同じ追加料金も 1 行にまとめる
+function billItems(projects, groupMonth = null) {
+  const extraItem = (p, x) => ({
+    name: p.title ? `${x.name}（${p.title}）` : x.name, qty: x.qty, price: x.price, amount: (Number(x.price) || 0) * (Number(x.qty) || 0),
+  });
+  let rows = projects.flatMap((p) => [
+    { key: isPerMinute(p) || !Number(p.unitPrice) ? null : `v|${p.kind}|${Number(p.unitPrice)}`, name: `${Number(groupMonth?.slice(5, 7))}月分動画制作費 ${GROUP_KIND[p.kind]}`, item: projectItem(p) },
+    ...extrasOf(p).map((x) => ({ key: `x|${x.name}|${Number(x.price) || 0}`, name: x.name, item: extraItem(p, x) })),
+  ]);
+  const size = new Map();
+  if (groupMonth) for (const { key } of rows) if (key) size.set(key, (size.get(key) ?? 0) + 1);
+  // まとめる時は、動画の行を先に、追加料金を後に置く
+  if ([...size.values()].some((n) => n > 1)) rows = [...rows.filter((r) => !r.key?.startsWith('x|')), ...rows.filter((r) => r.key?.startsWith('x|'))];
+  const made = new Map();
+  const items = [];
+  for (const { key, name, item } of rows) {
+    if (!((size.get(key) ?? 0) > 1)) { items.push(item); continue; }
+    const g = made.get(key);
+    if (g) { g.qty += Number(item.qty) || 0; g.amount += item.amount; continue; }
+    const first = { ...item, name, qty: Number(item.qty) || 0 };
+    made.set(key, first);
+    items.push(first);
+  }
+  return items.map((it, i) => ({ no: i + 1, ...it }));
+}
+
 // 控え（発行した請求書）の税の扱い
 const snapshotTaxMode = (snap) => taxModeOf({ taxMode: snap?.data?.tax?.mode });
 
@@ -154,11 +253,12 @@ function billsOf(projects, invoices, month, client) {
     rest = rest.filter((p) => !ids.has(p.id));
     const single = mine.every((p) => p.invoicedAt) ? mine.map((p) => p.invoicedAt).sort().at(-1) : null;
     bills.push({ type: 'month', key: r.key, projectId: null, month, client, projects: mine, invoicedAt: r.invoicedAt || single, paidAt: r.paidAt ?? null,
-      taxMode: r.invoicedAt && r.snapshot ? snapshotTaxMode(r.snapshot) : taxModeOf(r) });
+      taxMode: r.invoicedAt && r.snapshot ? snapshotTaxMode(r.snapshot) : taxModeOf(r),
+      cut: cutOf(r.invoicedAt && r.snapshot ? r.snapshot.data?.cut : r.billCut) });
   }
   for (const p of rest.filter((x) => x.invoicedAt || x.paidAt)) {
     bills.push({ type: 'project', key: null, projectId: p.id, month, client, projects: [p], invoicedAt: p.invoicedAt ?? null, paidAt: p.paidAt ?? null,
-      taxMode: p.invoicedAt ? snapshotTaxMode(p.invoiceSnapshot) : 'none' });
+      taxMode: p.invoicedAt ? snapshotTaxMode(p.invoiceSnapshot) : 'none', cut: cutOf(p.invoicedAt ? p.invoiceSnapshot?.data?.cut : null) });
   }
   rest = rest.filter((p) => !p.invoicedAt && !p.paidAt);
   if (rest.length) {
@@ -196,11 +296,14 @@ function withInvoicePatch(r, patch, projects, settings) {
   if (!isActiveInvoice(nr)) {
     nr.projectIds = null;
     if (nr.taxMode) nr.taxMode = null;
+    if (nr.billCut) nr.billCut = null;
     return nr;
   }
   // 請求した時の税の扱いを残す（あとで設定を変えても、請求した額は変わらない）
   const mode = patch.snapshot ? snapshotTaxMode(patch.snapshot) : isActiveInvoice(r) ? taxModeOf(r) : taxModeOf(settings);
   if (mode !== taxModeOf(r)) nr.taxMode = mode;
+  const cut = cutOf(patch.snapshot ? patch.snapshot.data?.cut : isActiveInvoice(r) ? r.billCut : settings?.billOptions?.[parseBillKey(r.key)?.client]);
+  if (hasCut(cut) || r.billCut) nr.billCut = hasCut(cut) ? cut : null;
   if (!Array.isArray(nr.projectIds)) nr.projectIds = readyToBill(projects, settings).map((p) => p.id);
   return nr;
 }
