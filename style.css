@@ -679,6 +679,8 @@ body.invoice-viewing .iv-form { display: none; }
 .ip-to span { margin-left: 12px; font-weight: normal; }
 .ip-from { text-align: right; font-size: 12px; line-height: 1.6; }
 .ip-from-name { font-size: 15px; font-weight: 600; margin-bottom: 2px; }
+/* メールアドレスは高さに数えない。数えると、宛名・請求額・表が 1 行分下がる（0.67.1） */
+.ip-mail { height: 0; white-space: nowrap; }
 .ip-amount { display: inline-flex; align-items: baseline; gap: 24px; border-bottom: 2px solid #1a1a1a; padding: 0 4px 6px; margin-bottom: 24px; }
 .ip-amount span { font-size: 14px; }
 .ip-amount b { font-size: 24px; }

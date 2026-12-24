@@ -1916,6 +1916,8 @@ html, body { margin: 0; background: #fff; }
 .ip-to span { margin-left: 12px; font-weight: normal; }
 .ip-from { text-align: right; font-size: 12px; line-height: 1.6; }
 .ip-from-name { font-size: 15px; font-weight: 600; margin-bottom: 2px; }
+/* メールアドレスは高さに数えない。数えると、宛名・請求額・表が 1 行分下がる（0.67.1） */
+.ip-mail { height: 0; white-space: nowrap; }
 .ip-amount { display: inline-flex; align-items: baseline; gap: 24px; border-bottom: 2px solid #1a1a1a; padding: 0 4px 6px; margin-bottom: 24px; }
 .ip-amount span { font-size: 14px; } .ip-amount b { font-size: 24px; }
 .ip-table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
@@ -1949,7 +1951,7 @@ def paper_html(d: dict, title: str) -> str:
 <h1 class="ip-title">請求書</h1>
 <div class="ip-issue">発効日: {jp_date(d["issue"])}</div>
 <div class="ip-parties"><div class="ip-to">{e(d["to"])}<span>{e(d.get("honorific") or "様")}</span></div>
-<div class="ip-from"><div class="ip-from-name">{e(d["myName"])}</div>{"".join(f"<div>{e(x)}</div>" for x in d["address"])}{f"<div>TEL：{e(d['tel'])}</div>" if d.get("tel") else ""}{f"<div>Mail：{e(d['mail'])}</div>" if d.get("mail") else ""}</div></div>
+<div class="ip-from"><div class="ip-from-name">{e(d["myName"])}</div>{"".join(f"<div>{e(x)}</div>" for x in d["address"])}{f"<div>TEL：{e(d['tel'])}</div>" if d.get("tel") else ""}{f"<div class='ip-mail'>Mail：{e(d['mail'])}</div>" if d.get("mail") else ""}</div></div>
 <div class="ip-amount"><span>今回御請求額</span><b>{yen(d["total"])}</b></div>
 <table class="ip-table"><thead><tr><th>No.</th><th>品名・作業内容</th><th>数量</th><th>単価</th><th>金額</th></tr></thead>
 <tbody>{body}</tbody><tfoot>{foot}</tfoot></table>

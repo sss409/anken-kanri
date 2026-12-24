@@ -490,7 +490,7 @@ function renderInvoicePaper() {
         <div class="ip-from-name">${esc(d.myName)}</div>
         ${d.address.map((l) => `<div>${esc(l)}</div>`).join('')}
         ${d.tel ? `<div>TEL：${esc(d.tel)}</div>` : ''}
-        ${d.mail ? `<div>Mail：${esc(d.mail)}</div>` : ''}
+        ${d.mail ? `<div class="ip-mail">Mail：${esc(d.mail)}</div>` : ''}
       </div>
     </div>
     ${d.subject ? `<div class="ip-subject">件名：${esc(d.subject)}</div>` : ''}

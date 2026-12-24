@@ -110,6 +110,8 @@
     doc.querySelector(`[data-tab-size-pref="${beforeSize}"]`).click();
     (0, eval)(await (await fetch('tools/private_check.js', { cache: 'reload' })).text());
     report.直す.push(...await window.privateCheck(doc));
+    (0, eval)(await (await fetch('tools/paper_check.js', { cache: 'reload' })).text());
+    report.直す.push(...window.paperCheck(doc));
     f.remove();
     report.結果 = report.直す.length ? `直す所 ${report.直す.length} 件` : '合格';
     return JSON.stringify(report, null, 1);
