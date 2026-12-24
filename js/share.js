@@ -9,11 +9,13 @@ const SHARE_LIMIT = 280;  // X の 1 投稿の長さ（全角は 2、URL は 23 
 const SHARE_URL_LEN = 24; // URL と、その前の空白
 const SHARE_VIA_LEN = 13; // YouTube の時に X が最後に足す「 @YouTubeより」
 
-const shareView = { filter: 'todo', focus: null, news: [], pending: null }; // news＝上の帯で知らせている案件、pending＝通知から開いたが、まだ同期で届いていない案件
+// month＝見ている月（null＝動画のある一番新しい月、'all'＝全期間）
+const shareView = { filter: 'todo', month: null, focus: null, news: [], pending: null }; // news＝上の帯で知らせている案件、pending＝通知から開いたが、まだ同期で届いていない案件
 
 const shareItems = () => state.projects.filter((p) => !p.published?.none && publishedSites(p).length > 0);
 // 公開日（両方のサイトにある時は、先に出た方）。無ければ完了日
 const shareDay = (p) => publishedSites(p).map((s) => p.published[s].at).filter(Boolean).sort()[0] ?? p.completedAt ?? '';
+const shareMonthOf = (p) => { const d = shareDay(p); return d ? monthOf(d) : ''; };
 const isShareRecent = (p) => { const d = shareDay(p); return !d || diffDays(d.slice(0, 10), todayStr()) <= SHARE_RECENT; };
 
 // ---------- 投稿の文 ----------
@@ -59,15 +61,15 @@ function shareCard(p) {
   const sites = publishedSites(p);
   const main = sites[0];
   const v = p.published[main];
-  const act = (name, label) => `<button type="button" class="ghost small" data-share="${name}" data-id="${p.id}">${label}</button>`;
+  const act = (name, label) => `<button type="button" class="ghost" data-share="${name}" data-id="${p.id}">${label}</button>`;
   const done = p.shared?.at;
-  const more = sites.slice(1).map((s) => shareButton(p, s, (s === 'x' ? 'X の投稿を引用' : `${PUBLISH_SITE[s]} の方を共有`), 'btn-link small')).join('');
+  const more = sites.slice(1).map((s) => shareButton(p, s, (s === 'x' ? 'X の投稿を引用' : `${PUBLISH_SITE[s]} の方を共有`), 'btn-link')).join('');
   return `<li class="share-card${shareView.focus === p.id ? ' focus' : ''}" data-share-card="${p.id}">
-      ${videoThumb({ ...(findClientVideo(p.client, v.id) ?? {}), ...v }, main)}
+      ${videoThumb({ ...(findClientVideo(p.client, v.id) ?? {}), ...v }, main, true)}
       <div class="share-main">
         <button type="button" class="share-title" data-open-detail="${p.id}">${esc(p.title || v.title || '（題なし）')}</button>
         <div class="muted share-client">${clientIconHtml(p.client, 'row')}<span>${esc(p.client)}</span></div>
-        <div class="share-tags">${sites.map((s) => publishLink(p.published[s], s, 'publish-tag on')).join('')}</div>
+        <div class="share-tags">${v.at ? '' : '<span class="muted">公開日は未確認</span>'}${sites.map((s) => publishLink(p.published[s], s, 'publish-tag on')).join('')}</div>
         <div class="share-btns">
           ${shareButton(p, main, `${done ? 'もう一度 ' : ''}${shareLabel(main)}`, `btn-link share-go${done ? ' again' : ''}`)}${more}
           ${done ? `<span class="muted">${shortDate(localDay(done))} 共有済み</span>${act('undo', '未共有に戻す')}` : act('mark', '共有済みにする')}
@@ -81,9 +83,42 @@ function localDay(iso) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+// 大きい表紙が無い動画は、小さい表紙に替える（YouTube は、無い時に幅 120 の灰色の絵を返す）
+function fixThumb(e) {
+  const img = e.target;
+  if (!img.dataset?.small || (e.type === 'load' && img.naturalWidth > 120)) return;
+  img.src = img.dataset.small;
+  delete img.dataset.small;
+}
+
+const shareMonth = (items) => shareView.month ?? ((items[0] && shareMonthOf(items[0])) || monthOf(todayStr()));
+
+// 月ごとの一覧。全期間の時だけ、月の見出しを付ける
+function shareListHtml(rows, month) {
+  if (month !== 'all') return `<ul class="share-list">${rows.map(shareCard).join('')}</ul>`;
+  const months = new Map();
+  for (const p of rows) months.set(shareMonthOf(p), [...(months.get(shareMonthOf(p)) ?? []), p]);
+  return [...months].map(([m, list]) => `<section class="share-month"><h3>${m ? monthLabel(m) : '公開日が未確認'} <span class="muted">${list.length}本</span></h3>
+    <ul class="share-list">${list.map(shareCard).join('')}</ul></section>`).join('');
+}
+
+function shareEmpty(total, count, month) {
+  if (!total) return '公開が見つかった動画はまだありません。納品した動画がクライアントの YouTube・X に出ると、ここに入ります。';
+  const when = month === 'all' ? '' : `${monthLabel(month)}に`;
+  return count ? `${when}まだ共有していない動画はありません。` : `${when}公開された動画はありません。`;
+}
+
 function renderShare() {
-  const all = shareItems().sort((a, b) => shareDay(b).localeCompare(shareDay(a)));
+  const items = shareItems().sort((a, b) => shareDay(b).localeCompare(shareDay(a)));
+  const month = shareMonth(items);
+  const all = month === 'all' ? items : items.filter((p) => shareMonthOf(p) === month);
   const todo = all.filter((p) => !p.shared?.at);
+  $('share-label').textContent = month === 'all' ? '全期間' : monthLabel(month);
+  $('share-all').classList.toggle('active', month === 'all');
+  // 月で分けると、ほかの月の共有し忘れに気づけないので、本数を出す
+  const others = items.filter((p) => !p.shared?.at).length - todo.length;
+  $('share-others').hidden = !others;
+  $('share-others').textContent = `ほかの月に未共有 ${others} 本`;
   const rows = shareView.filter === 'todo' ? todo : all;
   const count = { todo: todo.length, all: all.length };
   for (const b of $('share-filter').querySelectorAll('button')) {
@@ -96,8 +131,7 @@ function renderShare() {
   $('share-cands').hidden = !cands.length;
   $('share-cands').innerHTML = cands.length ? `<p class="muted">この案件の動画かもしれない公開があります。押して選ぶと、下の一覧に入ります。</p>
     ${cands.map((p) => `<button type="button" class="ghost small" data-open-detail="${p.id}">${esc(p.title || p.client)}（候補 ${publishCands(p).length} 本）</button>`).join('')}` : '';
-  $('share-list').innerHTML = rows.length ? `<ul class="share-list">${rows.map(shareCard).join('')}</ul>`
-    : `<p class="empty">${all.length ? 'まだ共有していない動画はありません。' : '公開が見つかった動画はまだありません。納品した動画がクライアントの YouTube・X に出ると、ここに入ります。'}</p>`;
+  $('share-list').innerHTML = rows.length ? shareListHtml(rows, month) : `<p class="empty">${shareEmpty(items.length, all.length, month)}</p>`;
   const box = $('share-text');
   if (document.activeElement !== box && !box.dataset.dirty) box.value = state.settings?.shareText || SHARE_TEXT;
 }
@@ -120,6 +154,8 @@ function renderShareNews() {
 function openShareTab(id = null) {
   shareView.focus = id;
   if (id && byId(id)?.shared?.at) shareView.filter = 'all';
+  // 知らせた動画の月を開く。何本もある時（id なし）は、月をまたいでも全部見えるようにする
+  shareView.month = (id && byId(id) && shareMonthOf(byId(id))) || 'all';
   // 設定で隠していても、知らせから来た時は開く
   setTab('share');
   if (id) document.querySelector(`[data-share-card="${CSS.escape(id)}"]`)?.scrollIntoView({ block: 'center' });
@@ -227,7 +263,28 @@ function handleShare(t) {
   return null;
 }
 
+function setShareMonth(month) {
+  shareView.month = month;
+  shareView.focus = null;
+  renderShare();
+}
+
+function bindShareMonth() {
+  for (const b of document.querySelectorAll('[data-share-shift]')) {
+    b.addEventListener('click', () => {
+      const now = shareMonth(shareItems().sort((x, y) => shareDay(y).localeCompare(shareDay(x))));
+      setShareMonth(shiftMonth(now === 'all' ? monthOf(todayStr()) : now, Number(b.dataset.shareShift)));
+    });
+  }
+  $('share-today').addEventListener('click', () => setShareMonth(monthOf(todayStr())));
+  $('share-all').addEventListener('click', () => setShareMonth('all'));
+  $('share-others').addEventListener('click', () => { shareView.filter = 'todo'; setShareMonth('all'); });
+  // 画像の合図は親へ伝わらないので、降りる途中で受ける
+  for (const type of ['load', 'error']) $('share-list').addEventListener(type, fixThumb, true);
+}
+
 function bindShare() {
+  bindShareMonth();
   $('share-filter').addEventListener('click', (e) => {
     const b = e.target.closest('[data-share-filter]');
     if (b) { shareView.filter = b.dataset.shareFilter; shareView.focus = null; renderShare(); }

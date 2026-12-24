@@ -80,9 +80,12 @@ const findClientVideo = (name, id) => (state.settings?.clientVideos?.[name] ?? [
 const videoLength = (sec) => (sec > 0 ? `${Math.floor(Math.round(sec) / 60)}:${String(Math.round(sec) % 60).padStart(2, '0')}` : '');
 
 // 表紙。YouTube は動画の id から分かる。X は見張りが控えた物（X の画像の置き場だけ）
-function videoThumb(v, site) {
+// big は実績公開タブの大きい表示。無い動画もあるので、読めなければ data-small に替える（js/share.js の fixThumb）
+function videoThumb(v, site, big = false) {
   const src = site === 'youtube' ? `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg` : /^https:\/\/pbs\.twimg\.com\//.test(v.thumb ?? '') ? v.thumb : '';
-  return `<span class="publish-thumb${videoShape(v) === 'short' ? ' tall' : ''}">${src ? `<img src="${esc(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</span>`;
+  const tall = videoShape(v) === 'short';
+  const large = big && site === 'youtube' ? `https://i.ytimg.com/vi/${v.id}/${tall ? 'oardefault' : 'maxresdefault'}.jpg` : '';
+  return `<span class="publish-thumb${tall ? ' tall' : ''}">${src ? `<img src="${esc(large || src)}"${large ? ` data-small="${esc(src)}"` : ''} alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</span>`;
 }
 
 // 題の検索。全角・半角と大文字・小文字を区別せず、空白で区切った言葉を全部含む物
@@ -140,7 +143,7 @@ function publishSection(p) {
   const item = (v, head, btns) => `<li class="delivery-item">
       <div class="delivery-head">${head}<span class="muted">${v.at ? shortDate(v.at) : '公開日は見張りが後で入れる'}</span></div>
       ${v.title ? `<div class="delivery-name">${esc(v.title)}</div>` : ''}
-      ${v.like?.length ? `<div class="muted">似ている所: ${v.like.map((w) => `「${esc(w)}」`).join('')}</div>` : ''}
+      ${v.like?.length ? `<div class="muted publish-like">似ている所: ${v.like.map((w) => `「${esc(w)}」`).join('')}</div>` : ''}
       <div class="delivery-btns">${btns}</div></li>`;
   const on = publishedSites(p).map((s) => item(p.published[s], publishLink({ ...p.published[s], at: '' }, s, 'publish-tag on'), btn(`clear-${s}`, 'この動画ではない', p.published[s].id)));
   const cands = publishCands(p).map((c) => item(c, `<a class="publish-tag cand" href="${esc(parsePublishUrl(c.url).url)}" target="_blank" rel="noopener noreferrer">▶ 候補を見る</a>`,

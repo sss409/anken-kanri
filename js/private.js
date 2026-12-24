@@ -1,6 +1,7 @@
 // プライベート表示（0.27.0）
-// 画面共有の時に、クライアントの名前・案件名（0.53.1）・金額を見せない。データは変えず、画面の文字だけを伏せる。
+// 画面共有の時に、クライアントの名前・案件名（0.53.1）・金額・自分の名前や住所などの入力欄・動画のサムネイル（0.64.0）を見せない。データは変えず、画面の文字だけを伏せる。
 // オフに戻すと、伏せた文字は元に戻る（伏せた後にアプリが書き換えた所は、アプリの新しい文字のまま）。
+// 入力欄とサムネイルは style.css で隠す。欄を足したら、隠すか、tools/private_check.js の「隠さなくてよい欄」に入れる。
 // 請求書の用紙（#invoice-paper）は文字を変えずにぼかすだけ（PDF は用紙の写しから作るため）。
 
 const PRIVATE_MASK_NAME = '●●●';
@@ -18,18 +19,24 @@ const privateState = {
 
 const isPrivate = () => privateState.on;
 
-// 伏せるクライアント名：案件・宛名・単価にある名前をすべて
+// 伏せるクライアント名：案件・宛名・単価にある名前をすべて。自分の名前・活動名も同じ扱い（ファイル名などに出る・0.64.0）
 function privateClientNames() {
   const set = new Set(state.projects.map((p) => p.client));
   for (const k of Object.keys(state.settings?.addressees ?? {})) set.add(k);
   for (const k of Object.keys(state.settings?.clientPrices ?? {})) set.add(k);
   for (const q of state.quotes?.values() ?? []) { set.add(q.client); set.add(q.to); }
+  set.add(state.settings?.myName);
+  set.add(state.settings?.activityName);
   return [...set].filter((n) => n && n.trim()).sort((a, b) => b.length - a.length);
 }
 
 // 伏せる案件名（0.53.1）。短い名前（3 文字まで）は、画面の言葉（「ショート」など）まで伏せないよう、文字がその名前だけの所で伏せる
 function privateTitles() {
-  const set = new Set(state.projects.map((p) => (p.title ?? '').trim()));
+  const set = new Set();
+  for (const p of state.projects) {
+    // 公開された動画の題も、案件が分かるので伏せる（0.64.0）
+    for (const v of [p, p.published?.youtube, p.published?.x, ...(p.publishCheck?.cands ?? [])]) set.add((v?.title ?? '').trim());
+  }
   return [...set].filter((t) => t).sort((a, b) => b.length - a.length);
 }
 
@@ -112,7 +119,7 @@ function applyPrivate(on) {
   const btn = $('btn-private');
   if (btn) {
     btn.classList.toggle('on', on);
-    btn.title = on ? 'プライベート表示をやめる（名前・案件名・金額を出す）' : 'プライベート表示（画面共有の時に名前・案件名・金額を隠す）';
+    btn.title = on ? 'プライベート表示をやめる（名前・案件名・金額・サムネイルを出す）' : 'プライベート表示（画面共有の時に名前・案件名・金額・サムネイルを隠す）';
     btn.setAttribute('aria-label', btn.title);
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
   }
@@ -123,5 +130,5 @@ function applyPrivate(on) {
 function setPrivate(on) {
   prefSet('private', on ? '1' : '0');
   applyPrivate(on);
-  showToast(on ? 'プライベート表示：クライアント名・案件名・金額を隠しました' : 'プライベート表示をやめました', null);
+  showToast(on ? 'プライベート表示：名前・案件名・金額・サムネイルを隠しました' : 'プライベート表示をやめました', null);
 }

@@ -1263,7 +1263,7 @@ button.publish-tag { cursor: pointer; }
 }
 
 /* 完了済みタブ：「すべて」を選んでいる時 */
-#done-all.active { background: var(--accent-soft); color: var(--accent); }
+#done-all.active, #share-all.active { background: var(--accent-soft); color: var(--accent); }
 
 /* ---------- 案件タブの簡略表示（0.27.0） ---------- */
 .list-mode-seg { align-self: center; }
@@ -1298,6 +1298,14 @@ html.private img.client-icon { content: url("data:image/svg+xml,%3Csvg xmlns='ht
 html.private .client-icon.noimg { color: transparent; }
 /* アイコンのリンク（YouTube・X・Twitch）と、クライアントの設定の欄も伏せる */
 html.private .pd-link input, html.private .pr-link input, html.private #client-setup input { -webkit-text-security: disc; }
+/* 請求書・見積書・ファイル名の画面の欄（0.64.0）。日付・数量は隠さない */
+html.private :is(#iv-form, #qt-form) :is(input:not([type="date"], [type="checkbox"], [data-qk="qty"], #qt-item-add-name), textarea),
+html.private :is(#rule-myname, #rule-activity, #f-request, #f-memo, #f-progress, #f-project-file, #publish-url, #publish-q, .work-in-memo),
+html.private :is([data-extra-key="price"], [data-out-key="amount"], [data-item-key="price"], [data-price-key][type="number"]) { -webkit-text-security: disc; }
+html.private :is([data-bank="type"], #iv-v-file, .rule-preview span, .publish-video-title, .publish-like) { filter: blur(7px); }
+/* サムネイルは、大きいとぼかしても分かるので、絵ごと消して枠だけ残す（0.64.0） */
+html.private .publish-thumb img, html.private #view-archive img.ar-thumb { visibility: hidden; }
+html.private .publish-thumb { background: var(--surface-2) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a93a3' stroke-width='1.5'%3E%3Cpath d='M4 4l16 16M9.5 5.5A10 10 0 0 1 12 5c6 0 9 7 9 7a15 15 0 0 1-2.5 3.5M6 7.5A15 15 0 0 0 3 12s3 7 9 7a9 9 0 0 0 4-1'/%3E%3C/svg%3E") center / 40px no-repeat; }
 html.private #invoice-paper, html.private #invoice-pages { filter: blur(9px); }
 html.private #f-client, html.private #f-title, html.private #price-add-name, html.private #f-price, html.private #f-fee,
 html.private #extra-add-price, html.private input[type="number"].price-input { -webkit-text-security: disc; }
@@ -1804,6 +1812,8 @@ html[data-tab-size="min"] .tabs button.running::after { position: absolute; top:
 /* ---------- スマホで押した時に動かない（0.56.1）。:hover は押した後も残るので、マウスのある端末だけに付ける ---------- */
 html { -webkit-tap-highlight-color: transparent; overflow-anchor: none; } /* 位置の保ち方は js/hold.js に任せる */
 button, a, label, select, summary, [data-detail] { touch-action: manipulation; } /* 続けて押しても拡大しない */
+/* 実績公開の月送りなどは、指で押す画面だけ高くする（0.64.0） */
+@media (hover: none) { #view-share :is(.month-nav button, #share-filter button, #share-others) { min-width: 40px; min-height: 40px; } }
 @media (hover: none) { button:not(:disabled):active { opacity: .6; } }
 @media (max-width: 860px) {
   /* 件数の文と日付は長さが変わるので 1 行ずつ使い、隣のボタンを押し出さない */
@@ -1812,13 +1822,23 @@ button, a, label, select, summary, [data-detail] { touch-action: manipulation; }
 }
 
 /* ---------- 実績公開タブと X への共有（0.62.0・js/share.js） ---------- */
-.share-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr)); gap: 10px; }
-.share-card { display: flex; gap: 12px; align-items: flex-start; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+/* 1 本を横幅いっぱいの 1 行で出す（0.64.0） */
+.share-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.share-month + .share-month { margin-top: 28px; }
+.share-month h3 { margin: 0 0 10px; font-size: 17px; }
+#share-others { margin-bottom: 12px; border-color: var(--warn); color: var(--warn); }
+.share-card { display: flex; gap: 24px; align-items: center; min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .share-card.focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.share-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
-.share-title { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
-.share-client { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.share-card .publish-thumb { flex: 0 0 clamp(260px, 42%, 560px); height: auto; aspect-ratio: 16 / 9; border-radius: 8px; }
+.share-card .publish-thumb.tall { flex-basis: clamp(180px, 20%, 260px); aspect-ratio: 9 / 16; }
+.share-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 14px; }
+.share-title { padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-size: 21px; line-height: 1.45; font-weight: 700; text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.share-client { display: flex; align-items: center; gap: 10px; font-size: 16px; }
 .share-tags, .share-btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 13px; }
+.share-card :is(.share-tags, .share-btns) { gap: 10px; font-size: 14px; }
+.share-card .publish-tag { padding: 5px 12px; font-size: 14px; }
+.share-card .share-btns :is(a, button) { min-height: 44px; padding: 8px 16px; font-size: 15px; }
+.share-card .share-btns .share-go { padding: 8px 24px; font-weight: 700; }
 .share-btns .share-go { background: var(--accent); border-color: var(--accent); color: #fff; }
 :root[data-theme="dark"] .share-btns .share-go { color: #10131a; }
 .share-btns .share-go.again { background: transparent; color: var(--accent); }
@@ -1836,6 +1856,12 @@ button, a, label, select, summary, [data-detail] { touch-action: manipulation; }
 .tabs button[data-count] { position: relative; }
 .tabs button[data-count]::after { content: attr(data-count); position: absolute; top: 2px; right: 2px; min-width: 16px; box-sizing: border-box; padding: 0 4px; border-radius: 999px; background: var(--danger); color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
 @media (max-width: 640px) {
+  /* 狭い画面は、サムネイルを上に横幅いっぱいで置く。縦の動画は、1 本で画面が埋まらない幅にする */
+  .share-card { flex-direction: column; align-items: stretch; gap: 12px; padding: 12px; }
+  .share-card .publish-thumb { flex: none; width: 100%; }
+  .share-card .publish-thumb.tall { width: 62%; align-self: center; }
+  .share-main { gap: 10px; }
+  .share-title { font-size: 18px; }
   .share-bar { flex-wrap: wrap; justify-content: flex-end; }
   #share-bar-msg { flex: 1 0 100%; }
 }

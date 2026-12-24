@@ -338,13 +338,20 @@
     <!-- 公開された動画と、X への共有（js/share.js） -->
     <section class="view" id="view-share">
       <div class="view-head">
-        <h2>実績公開</h2>
+        <div class="month-nav">
+          <button class="ghost" data-share-shift="-1" aria-label="前の月">‹</button>
+          <h2 id="share-label"></h2>
+          <button class="ghost" data-share-shift="1" aria-label="次の月">›</button>
+          <button class="ghost small" id="share-today">今月</button>
+          <button class="ghost small" id="share-all">全期間</button>
+        </div>
         <div class="segmented theme-seg" id="share-filter">
           <button data-share-filter="todo">未共有</button>
           <button data-share-filter="all">すべて</button>
         </div>
       </div>
       <div class="share-cands" id="share-cands" hidden></div>
+      <button type="button" class="ghost small" id="share-others" hidden></button>
       <div id="share-list"></div>
       <details class="share-text-edit">
         <summary>X の投稿の文を直す</summary>
