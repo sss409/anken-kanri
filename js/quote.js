@@ -17,7 +17,7 @@ const liveQuotes = () => [...state.quotes.values()]
   .filter((q) => !q.deletedAt)
   .sort((a, b) => (b.issue ?? '').localeCompare(a.issue ?? '') || (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
 const quoteAmount = (it) => (Number(it.price) || 0) * (Number(it.qty) || 0);
-const quoteTotal = (q) => q.items.reduce((s, it) => s + quoteAmount(it), 0);
+const quoteTotal = (q) => withTax(q.items.reduce((s, it) => s + quoteAmount(it), 0), taxModeOf(q)).total;
 const quoteTitle = (q) => `${q.subject || '見積書'}　${q.client || '（クライアント未入力）'}`;
 const quoteIsEmpty = (q) => !q.client && !q.subject && !q.note && !q.items.some((it) => it.name || it.price != null);
 
@@ -80,7 +80,7 @@ function quoteData() {
     bank: [],
     note: q?.note ?? '',
     items,
-    total: items.reduce((sum, it) => sum + it.amount, 0),
+    ...withTax(items.reduce((sum, it) => sum + it.amount, 0), taxModeOf(q)),
   };
 }
 
@@ -114,7 +114,7 @@ function newQuote() {
   const today = todayStr();
   const q = {
     id: newId(), client: '', to: '', honorific: '様', subject: '', issue: today, validUntil: addDays(today, QUOTE_VALID_DAYS),
-    items: [], note: '', status: 'draft', projectIds: [], createdAt: nowIso(), updatedAt: nowIso(),
+    taxMode: taxModeOf(state.settings), items: [], note: '', status: 'draft', projectIds: [], createdAt: nowIso(), updatedAt: nowIso(),
   };
   state.quotes.set(q.id, q); // 何も入れずに閉じたら捨てる（closeQuote）
   openQuote(q.id);
@@ -133,6 +133,7 @@ function openQuote(id) {
   $('qt-issue').value = q.issue ?? '';
   $('qt-valid').value = q.validUntil ?? '';
   $('qt-note').value = q.note ?? '';
+  setTax('qt-tax', taxModeOf(q));
   renderQuoteItems();
   renderQuotePresets();
   renderQuoteItemEditor();
@@ -333,6 +334,13 @@ function bindQuotes() {
     if (!b) return;
     for (const x of $('qt-honorific').querySelectorAll('button')) x.classList.toggle('active', x === b);
     changeQuote({ honorific: b.dataset.honorific });
+    refreshQuotePaper();
+  });
+  $('qt-tax').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tax]');
+    if (!b) return;
+    setTax('qt-tax', b.dataset.tax);
+    changeQuote({ taxMode: b.dataset.tax });
     refreshQuotePaper();
   });
   $('qt-items').addEventListener('click', (e) => {

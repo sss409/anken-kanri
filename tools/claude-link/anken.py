@@ -1291,7 +1291,7 @@ def bills(v: dict, ym: str, client: str) -> list[dict]:
     """その月・そのクライアントの請求書を 1 枚ずつ（最後がまだ請求していない分）"""
     out = bl.bills_of(v['projects'].values(), v['invoices'].values(), ym, client)
     for b in out:
-        b['total'] = sum(amount(p) for p in b['projects'])
+        b['total'] = bl.with_tax(sum(amount(p) for p in b['projects']), bl.bill_tax_mode(b, v['settings']))['total']
         b['pending'] = sum(p.get('status') != 'done' for p in b['projects'])
     return out
 
@@ -1388,17 +1388,18 @@ def cmd_billing(a) -> None:
     print(f'{mirror_age_note(m)}\n# {month_label(ym)} の請求（請求月で数える）')
     if not rows:
         print('- 案件なし')
+    billed = {r['client']: sum(b['total'] for b in bills(v, ym, r['client'])) for r in rows}   # 消費税の扱いも入れた額
     for r in rows:
         undone = f'（未完了 {r["pending"]}件）' if r['pending'] else ''
         print(f'- {r["client"]}{undone}: ショート {r["short"][0]}本 {yen(r["short"][1])} / ロング {r["long"][0]}本 {yen(r["long"][1])} '
-              f'＝ {yen(r["total"])} — {bill_state(v, ym, r["client"])}')
+              f'＝ {yen(billed[r["client"]])} — {bill_state(v, ym, r["client"])}')
         for p in sorted(r['items'], key=lambda p: p.get('dueDate') or ''):
             print(f'    {p["id"][:8]} {KIND_LABEL.get(p.get("kind"), "")} {p.get("title") or "（案件名なし）"} '
                   f'{"完了" if p.get("status") == "done" else "納期 " + str(p.get("dueDate"))} {yen(amount(p))}'
                   f'{" 請求書発行 " + p["invoicedAt"] if p.get("invoicedAt") else ""}')
     if rows:
         paid = sum(b['total'] for r in rows for b in bills(v, ym, r['client']) if b['paidAt'])
-        print(f'- 合計 {yen(sum(r["total"] for r in rows))}（入金済 {yen(paid)}）')
+        print(f'- 合計 {yen(sum(billed.values()))}（入金済 {yen(paid)}）')
     ob = open_bills(v)
     print(f'\n# 入金待ち・未請求（今月まで） {len(ob)}件 ・ {yen(sum(b["total"] for b in ob))}')
     for b in ob:
@@ -1423,7 +1424,7 @@ def cmd_bill(a) -> None:
                    f'この月のクライアント: {"・".join(sorted(clients)) or "なし"}')
     r = next(x for x in billing_rows(v, ym) if x['client'] == client)
     if a.invoiced is None and a.paid is None:
-        print(f'{month_label(ym)} {client} {yen(r["total"])}（{len(r["items"])}件）— {bill_state(v, ym, client)}')
+        print(f'{month_label(ym)} {client} {yen(sum(b["total"] for b in bills(v, ym, client)))}（{len(r["items"])}件）— {bill_state(v, ym, client)}')
         return
     need_app(m, '請求書・入金の状態')
     bs = bills(v, ym, client)
@@ -1752,6 +1753,10 @@ def cmd_setting(a) -> None:
             changes.append((['fileNameRules'], {**DEFAULT_NAME_RULES, **(st.get('fileNameRules') or {}), path[1]: val}))
             continue
         changes.append((path, val))
+    if a.tax is not None:
+        if app_version(m) < TAX_APP:
+            raise Stop(f'消費税の設定はアプリ v{".".join(map(str, TAX_APP))} 以降が取り込みます。写しは v{m.get("appVersion") or "?"} が書いたもの')
+        changes.append((['taxMode'], a.tax))
     if a.rule_reset:
         changes.append((['fileNameRules'], dict(DEFAULT_NAME_RULES)))
     for spec in a.addressee or []:
@@ -1766,6 +1771,7 @@ def cmd_setting(a) -> None:
         rules = {**DEFAULT_NAME_RULES, **(st.get('fileNameRules') or {})}
         print(f'自分の名前: {st.get("myName") or ""}\n活動名: {st.get("activityName") or ""}\n電話: {st.get("myTel") or ""}\nメール: {st.get("myMail") or ""}')
         print(f'住所: {" ".join(address_lines(my_address(st)))}\n振込先: {" / ".join(bank_lines(st.get("bankInfo") or {}))}')
+        print(f'消費税: {bl.TAX_MODES[bl.tax_mode_of(st)]}')
         print(f'備考: {(st.get("note") or "").replace(chr(10), " / ")}')
         print(f'ファイル名の決まり: クライアント別 {rules["month"]} ／ 案件別 {rules["project"]}')
         for c, to in (st.get('addressees') or {}).items():
@@ -1854,6 +1860,8 @@ html, body { margin: 0; background: #fff; }
 .ip-table .n { text-align: right; font-variant-numeric: tabular-nums; } .ip-table .c { text-align: center; }
 .ip-table tfoot td { font-weight: 700; background: #f6f7f9; }
 .ip-table tfoot td:first-child { text-align: center; letter-spacing: .3em; }
+.ip-table tfoot .ip-tax td { font-weight: 400; background: none; }
+.ip-table tfoot .ip-tax td:first-child { letter-spacing: normal; }
 .ip-table th, .ip-table tfoot td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .ip-block { margin-bottom: 14px; }
 .ip-block h3 { font-size: 13px; margin: 0 0 4px; border-left: 3px solid #1a1a1a; padding-left: 6px; }
@@ -1869,6 +1877,7 @@ def paper_html(d: dict, title: str) -> str:
     body = ''.join(
         f'<tr><td class="c">{r["no"]}</td><td>{e(str(r["name"]))}</td><td class="n">{fmt_num(r["qty"])}</td><td class="n">{yen(r["price"] or 0)}</td><td class="n">{yen(r["amount"])}</td></tr>'
         if r else '<tr><td></td><td></td><td></td><td></td><td></td></tr>' for r in rows)
+    foot = ''.join(f'<tr{"" if k == "合計金額" else " class=ip-tax"}><td colspan="4">{k}</td><td class="n">{yen(n)}</td></tr>' for k, n in bl.tax_lines(d))
     return f'''<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>{e(title)}</title><style>{PAPER_CSS}</style></head><body>
 <div class="invoice-paper">
 <h1 class="ip-title">請求書</h1>
@@ -1877,7 +1886,7 @@ def paper_html(d: dict, title: str) -> str:
 <div class="ip-from"><div class="ip-from-name">{e(d["myName"])}</div>{"".join(f"<div>{e(x)}</div>" for x in d["address"])}{f"<div>TEL：{e(d['tel'])}</div>" if d.get("tel") else ""}{f"<div>Mail：{e(d['mail'])}</div>" if d.get("mail") else ""}</div></div>
 <div class="ip-amount"><span>今回御請求額</span><b>{yen(d["total"])}</b></div>
 <table class="ip-table"><thead><tr><th>No.</th><th>品名・作業内容</th><th>数量</th><th>単価</th><th>金額</th></tr></thead>
-<tbody>{body}</tbody><tfoot><tr><td colspan="4">合計金額</td><td class="n">{yen(d["total"])}</td></tr></tfoot></table>
+<tbody>{body}</tbody><tfoot>{foot}</tfoot></table>
 <div class="ip-block"><h3>お振込先</h3><p>{"<br>".join(e(x) for x in d["bank"])}</p></div>
 <div class="ip-due">お支払期限: {jp_date(d["due"])}</div>
 <div class="ip-block"><h3>備考</h3><p>{e(d.get("note") or "").replace(chr(10), "<br>")}</p></div>
@@ -1909,7 +1918,7 @@ def invoice_csv(d: dict) -> str:
     items = list(d['items']) + [None] * max(0, INVOICE_ROWS - len(d['items']))
     for it in items:
         out.append(row_({1: it['no'], 2: it['name'], 3: it['qty'], 4: it['price'], 5: it['amount']}) if it else row_())
-    out += [row_({1: '合計金額', 5: d['total']}), row_(), row_({1: 'お振込先'})]
+    out += [*(row_({1: k, 5: n}) for k, n in bl.tax_lines(d)), row_(), row_({1: 'お振込先'})]
     for b in (list(d['bank']) + ['', ''])[:2]:
         out.append(row_({1: b}))
     out += [row_({1: 'お支払期限:', 2: jp_date(d['due'])}), row_(), row_({1: '備考', 2: (d.get('note') or '').replace('\n', ' ')})]
@@ -1988,7 +1997,7 @@ def cmd_invoice(a) -> None:
         d, file_name, mark = snap['data'], snap['fileName'], False
         now_items = invoice_items(ps)
         if json.dumps(now_items, ensure_ascii=False) != json.dumps(snap['data']['items'], ensure_ascii=False):
-            print(f'⚠ 発行した後に案件の内容が変わっています（いまの内容だと {yen(sum(x["amount"] for x in now_items))}）。直した請求書は --remake で')
+            print(f'⚠ 発行した後に案件の内容が変わっています（いまの内容だと {yen(bl.with_tax(sum(x["amount"] for x in now_items), bl.tax_mode_of(st))["total"])}）。直した請求書は --remake で')
         print(f'発行済みの控え（{local_time(snap.get("savedAt", ""))} 保存）を出します')
     else:
         items = invoice_items(ps)
@@ -1999,7 +2008,7 @@ def cmd_invoice(a) -> None:
              'address': address_lines(my_address(st)), 'tel': st.get('myTel') or '', 'mail': st.get('myMail') or '',
              'issue': parse_day(a.issue, '--issue') if a.issue else issue, 'due': parse_day(a.due, '--due') if a.due else due,
              'bank': bank_lines(st.get('bankInfo') or {}), 'note': cur_note.strip(),
-             'items': items, 'total': sum(x['amount'] for x in items)}
+             'items': items, **bl.with_tax(sum(x['amount'] for x in items), bl.tax_mode_of(st))}
         ym = target['month']
         values = {'クライアント': target['client'], '宛名': f'{d["to"]}{d["honorific"]}', '自分の名前': d['myName'] or '自分の名前',
                   '活動名': st.get('activityName') or '',
@@ -2166,6 +2175,7 @@ def job_key(job: Path) -> str:
 
 WORK_APP = (0, 23, 0)
 NOTE_APP = (0, 22, 0)  # 請求書ごとの備考
+TAX_APP = (0, 65, 0)  # 消費税の設定
 SLIP_APP = (0, 37, 0)  # 請求の決め方・請求書ごとの中身（追加の請求書）
 DEFAULT_WORK_KINDS = ['編集・演出', '確認・チェック', '連絡・返事', '事務・請求']
 
@@ -2602,7 +2612,7 @@ def render_summary(m: dict, ib: dict) -> str:
         lines.append(f'- **{p["dueDate"]}（{when}）** [{p.get("client")}] {p.get("title") or "（案件名なし）"} — '
                      f'{stage_label(p)}{prog}{ed} ・ {yen(amount(p))} ・ 請求 {p.get("billingMonth")} ・ id `{p["id"][:8]}`{pend}')
     inv = {r['key']: r for r in m['data'].get('invoices', [])}
-    lines += ['', '## 請求・入金（請求月ごと・クライアント別、税込）', '']
+    lines += ['', '## 請求・入金（請求月ごと・クライアント別、請求書の額）', '']
     for month in (prv, cur, nxt):
         rows = {}
         for p in ps:
@@ -2614,12 +2624,13 @@ def render_summary(m: dict, ib: dict) -> str:
             continue
         total = 0
         for client, cps in sorted(rows.items()):
-            s = sum(amount(p) for p in cps)
-            total += s
             undone = sum(1 for p in cps if p.get('status') != 'done')
             bs = bl.bills_of(ps, inv.values(), month, client)
+            sums = [bl.with_tax(sum(amount(p) for p in b['projects']), bl.bill_tax_mode(b, m['data'].get('settings') or {}))['total'] for b in bs]
+            s = sum(sums)
+            total += s
             says = [('入金済み ' + b['paidAt']) if b['paidAt'] else ('請求書送付 ' + b['invoicedAt']) if b['invoicedAt'] else '請求前' for b in bs]
-            st = says[0] if len(bs) == 1 else ' ／ '.join(f'{x} {yen(sum(amount(p) for p in b["projects"]))}（{len(b["projects"])}件）' for x, b in zip(says, bs))
+            st = says[0] if len(bs) == 1 else ' ／ '.join(f'{x} {yen(n)}（{len(b["projects"])}件）' for x, b, n in zip(says, bs, sums))
             lines.append(f'- {client}: {yen(s)}（{len(cps)}件{f"・うち進行中 {undone}" if undone else ""}）— {st}')
         lines += [f'- 合計 {yen(total)}', '']
     prices = (m['data'].get('settings') or {}).get('clientPrices', {})
@@ -2955,6 +2966,7 @@ def main() -> int:
     s = sub.add_parser('setting', help='請求書の設定（自分の名前・住所・振込先・備考・宛名）とファイル名の決まり')
     for o in SETTING_OPTS:
         s.add_argument(f'--{o.replace("_", "-")}', dest=o)
+    s.add_argument('--tax', choices=list(bl.TAX_MODES), help='消費税：none=なし・add=10%%を足す・in=込み（内税）')
     s.add_argument('--rule-reset', action='store_true'); s.add_argument('--addressee', action='append', help='クライアント=宛名')
     s.add_argument('--honorific', action='append', help='クライアント=様|御中'); s.add_argument('--why', dest='note_text', help='受け箱に残す理由')
     s = sub.add_parser('invoice', help='請求書の PDF・CSV を作り「発行済」にする（発行済みなら控えを出す）')

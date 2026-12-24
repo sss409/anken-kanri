@@ -111,7 +111,7 @@ function invoiceData() {
     bank: bankLines(readGroup('iv-bank', 'bank')),
     note: $('iv-note').value.trim(),
     items,
-    total: items.reduce((s, it) => s + it.amount, 0),
+    ...withTax(items.reduce((s, it) => s + it.amount, 0), pickedTax('iv-tax')),
   };
 }
 
@@ -121,6 +121,16 @@ const currentData = () => (inv.mode === 'quote' ? quoteData() : inv.snapshot?.da
 // 宛名の敬称：個人あては「様」、会社・団体あては「御中」（クライアントごとに覚える。0.8.1 までの控えは「様」）
 const honorificOf = (d) => d.honorific ?? '様';
 const currentHonorific = () => $('iv-honorific').querySelector('.active')?.dataset.honorific ?? '様';
+
+// 消費税の選択（請求書は設定に、見積書はその見積書に残す）
+const pickedTax = (id) => taxModeOf({ taxMode: $(id).querySelector('.active')?.dataset.tax });
+
+function setTax(id, mode) {
+  for (const b of $(id).querySelectorAll('button')) {
+    b.classList.toggle('active', b.dataset.tax === mode);
+    b.setAttribute('aria-pressed', String(b.dataset.tax === mode));
+  }
+}
 
 function setHonorific(h) {
   for (const b of $('iv-honorific').querySelectorAll('button')) b.classList.toggle('active', b.dataset.honorific === h);
@@ -402,6 +412,7 @@ function showEditor(target, issue, due, title) {
   $('iv-mail').value = s.myMail ?? '';
   $('iv-issue').value = issue;
   $('iv-due').value = due;
+  setTax('iv-tax', taxModeOf(s));
   writeGroup('iv-bank', 'bank', s.bankInfo ?? {});
   // 備考は請求書ごと（0.22.0）。前の版の「全部の請求書で共通の備考」は使わない
   $('iv-note').value = invoiceNoteOf(inv) ?? '';
@@ -420,7 +431,7 @@ function showSnapshot(target, snap) {
   const changed = JSON.stringify(now) !== JSON.stringify(snap.data.items);
   $('iv-v-changed').hidden = !changed;
   $('iv-v-changed').textContent = changed
-    ? `発行したあとに案件の内容が変わっています（いまの内容だと ${yen(now.reduce((s, it) => s + it.amount, 0))}）。直した請求書を出すときは「作り直す」から。`
+    ? `発行したあとに案件の内容が変わっています（いまの内容だと ${yen(withTax(now.reduce((s, it) => s + it.amount, 0), taxModeOf(state.settings)).total)}）。直した請求書を出すときは「作り直す」から。`
     : '';
   openView(snap.title);
 }
@@ -470,7 +481,7 @@ function renderInvoicePaper() {
       <tbody>${rows.map((r) => (r
         ? `<tr><td class="c">${r.no}</td><td>${esc(r.name)}</td><td class="n">${r.qty}${r.unit ? `<small>${esc(r.unit)}</small>` : ''}</td><td class="n">${yen(r.price)}</td><td class="n">${yen(r.amount)}</td></tr>`
         : '<tr><td></td><td></td><td></td><td></td><td></td></tr>')).join('')}</tbody>
-      <tfoot><tr><td colspan="4">合計金額</td><td class="n">${yen(d.total)}</td></tr></tfoot>
+      <tfoot>${taxLines(d).map(([label, n]) => `<tr${label === '合計金額' ? '' : ' class="ip-tax"'}><td colspan="4">${label}</td><td class="n">${yen(n)}</td></tr>`).join('')}</tfoot>
     </table>
     ${L.bank ? `<div class="ip-block"><h3>お振込先</h3><p>${d.bank.map(esc).join('<br>')}</p></div>` : ''}
     <div class="ip-due">${L.due}: ${jpDate(d.due)}</div>
@@ -717,7 +728,7 @@ function invoiceCsv(d) {
   const items = [...d.items];
   while (items.length < INVOICE_ROWS) items.push(null);
   for (const it of items) out.push(it ? row({ 1: it.no, 2: it.name, 3: it.qty, 4: it.price, 5: it.amount }) : row());
-  out.push(row({ 1: '合計金額', 5: d.total }), row());
+  out.push(...taxLines(d).map(([label, n]) => row({ 1: label, 5: n })), row());
   if (L.bank) {
     out.push(row({ 1: 'お振込先' }));
     // テンプレートの振込先は 2 行（36・37 行目）
@@ -760,6 +771,14 @@ function bindInvoice() {
     setHonorific(b.dataset.honorific);
     updateSettings({ honorifics: { ...(state.settings?.honorifics ?? {}), [inv.client]: b.dataset.honorific } });
     renderInvoicePaper();
+  });
+  $('iv-tax').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tax]');
+    if (!b) return;
+    setTax('iv-tax', b.dataset.tax);
+    updateSettings({ taxMode: b.dataset.tax });
+    renderInvoicePaper();
+    renderAll(); // 請求タブの、まだ請求していない分の額も変わる
   });
   $('iv-form').addEventListener('input', (e) => {
     const id = e.target.id;

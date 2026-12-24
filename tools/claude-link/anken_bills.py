@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 
@@ -60,6 +61,46 @@ def is_active(r: dict | None) -> bool:
     return bool(r and (r.get('invoicedAt') or r.get('paidAt')))
 
 
+TAX_RATE = 10
+TAX_MODES = {'none': 'なし', 'add': '10%を足す', 'in': '込み（内税）'}
+
+
+def tax_mode_of(x: dict | None) -> str:
+    """設定・見積書・請求の記録の taxMode（無い・知らない値は none）"""
+    mode = (x or {}).get('taxMode')
+    return mode if mode in TAX_MODES else 'none'
+
+
+def with_tax(total, mode: str) -> dict:
+    """請求書 1 枚の合計に消費税を入れる（端数は切り捨て。none の時は tax を付けない）"""
+    if mode == 'add':
+        tax = math.floor(total * TAX_RATE / 100)
+        return {'total': total + tax, 'tax': {'mode': mode, 'rate': TAX_RATE, 'subtotal': total, 'amount': tax}}
+    if mode == 'in':
+        tax = math.floor(total * TAX_RATE / (100 + TAX_RATE))
+        return {'total': total, 'tax': {'mode': mode, 'rate': TAX_RATE, 'subtotal': total - tax, 'amount': tax}}
+    return {'total': total}
+
+
+def tax_lines(d: dict) -> list[tuple]:
+    """用紙と CSV の合計の行（見出し, 金額）"""
+    t = d.get('tax')
+    if not t:
+        return [('合計金額', d['total'])]
+    if t['mode'] == 'add':
+        return [('小計', t['subtotal']), (f'消費税（{t["rate"]}%）', t['amount']), ('合計金額', d['total'])]
+    return [('合計金額', d['total']), (f'うち消費税（{t["rate"]}%）', t['amount'])]
+
+
+def snapshot_tax_mode(snap: dict | None) -> str:
+    return tax_mode_of({'taxMode': (((snap or {}).get('data') or {}).get('tax') or {}).get('mode')})
+
+
+def bill_tax_mode(b: dict, settings: dict) -> str:
+    """まだ請求していない分は今の設定、請求した分はその時の扱いのまま"""
+    return tax_mode_of(settings) if b['type'] == 'open' else b.get('taxMode') or 'none'
+
+
 def bills_of(projects, invoices, month: str, client: str) -> list[dict]:
     """その月・そのクライアントの請求書の並び：発行・入金の付いた物 → 案件別 → まだ請求していない分（open）"""
     rest = [p for p in projects if p.get('billingMonth') == month and p.get('client') == client]
@@ -78,10 +119,12 @@ def bills_of(projects, invoices, month: str, client: str) -> list[dict]:
         rest = [p for p in rest if p not in mine]
         single = max(p['invoicedAt'] for p in mine) if all(p.get('invoicedAt') for p in mine) else None
         bills.append({'type': 'month', 'no': no, 'key': r['key'], 'projects': mine,
-                      'invoicedAt': r.get('invoicedAt') or single, 'paidAt': r.get('paidAt'), 'pendingSync': r.get('_pending')})
+                      'invoicedAt': r.get('invoicedAt') or single, 'paidAt': r.get('paidAt'), 'pendingSync': r.get('_pending'),
+                      'taxMode': snapshot_tax_mode(r['snapshot']) if r.get('invoicedAt') and r.get('snapshot') else tax_mode_of(r)})
     for p in [x for x in rest if is_active(x)]:
         bills.append({'type': 'project', 'no': None, 'key': None, 'projects': [p], 'invoicedAt': p.get('invoicedAt'),
-                      'paidAt': p.get('paidAt'), 'pendingSync': p.get('_pending')})
+                      'paidAt': p.get('paidAt'), 'pendingSync': p.get('_pending'),
+                      'taxMode': snapshot_tax_mode(p.get('invoiceSnapshot')) if p.get('invoicedAt') else 'none'})
     rest = [p for p in rest if not is_active(p)]
     if rest:
         no = next(n for n in range(1, 999) if n not in used)
@@ -108,5 +151,11 @@ def apply_invoice(projects, inv: dict, settings: dict, patch: dict, slips: bool 
     r['_pending'] = True
     if not is_active(r):
         r['projectIds'] = None
-    elif slips and not was_active and not isinstance(r.get('projectIds'), list):
+        r['taxMode'] = None
+        return
+    if (patch.get('after') or {}).get('snapshot'):
+        r['taxMode'] = snapshot_tax_mode(r['snapshot'])
+    elif not was_active:   # 請求した時の税の扱いを残す
+        r['taxMode'] = tax_mode_of(settings)
+    if slips and not was_active and not isinstance(r.get('projectIds'), list):
         r['projectIds'] = [p['id'] for p in ready_to_bill(opened, settings)]

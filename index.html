@@ -679,6 +679,14 @@
             <input id="iv-due" type="date">
           </label>
         </div>
+        <div class="field">
+          <label>消費税 <small>（まだ請求していない分の全部に使います）</small></label>
+          <div class="segmented tax-seg" id="iv-tax">
+            <button type="button" data-tax="none">なし</button>
+            <button type="button" data-tax="add">10%を足す</button>
+            <button type="button" data-tax="in">込み（内税）</button>
+          </div>
+        </div>
         <fieldset class="iv-group" id="iv-bank">
           <legend>お振込先</legend>
           <div class="row2">
@@ -752,6 +760,14 @@
             </div>
           </details>
         </fieldset>
+        <div class="field">
+          <label>消費税 <small>（この見積書だけ）</small></label>
+          <div class="segmented tax-seg" id="qt-tax">
+            <button type="button" data-tax="none">なし</button>
+            <button type="button" data-tax="add">10%を足す</button>
+            <button type="button" data-tax="in">込み（内税）</button>
+          </div>
+        </div>
         <label>備考
           <textarea id="qt-note" rows="2"></textarea>
         </label>
@@ -836,7 +852,7 @@
           </div>
         </div>
         <div class="set-row">
-          <div class="set-text">プライベート表示<small>画面共有の時などに、クライアントの名前と金額を「●●●」「¥•••」で隠します（データはそのまま。この端末だけ）。ヘッダーの目のボタンでも切り替えられます</small></div>
+          <div class="set-text">プライベート表示<small>画面共有の時などに、クライアント・編集者・外注先の名前、金額、請求書の個人情報、サムネイルを隠します（データはそのまま。この端末だけ）。ヘッダーの目のボタンでも切り替えられます</small></div>
           <div class="segmented" id="private-seg">
             <button data-private="off">オフ</button>
             <button data-private="on">オン</button>

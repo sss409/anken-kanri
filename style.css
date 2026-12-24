@@ -313,6 +313,7 @@ body:not(.director) .dir-only { display: none !important; }
 .bill-table th:not(:first-child) { text-align: right; }
 .bill-table .cnt { color: var(--muted); font-size: 12px; margin-right: 8px; }
 .bill-table .total { font-weight: 700; font-size: 15px; }
+.bill-table .untaxed { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
 .bill-table tfoot td { font-weight: 700; background: var(--surface-2); border-bottom: none; }
 .bill-table tfoot .total { font-size: 18px; color: var(--accent); }
 .pending { margin-left: 8px; font-size: 11px; color: var(--warn); background: var(--warn-soft); padding: 1px 6px; border-radius: 4px; }
@@ -611,6 +612,9 @@ body.invoice-open .fab { display: none; }
 .iv-to-row input { flex: 1; min-width: 0; }
 .honorific-seg { flex: 0 0 auto; grid-template-columns: auto auto; }
 .honorific-seg button { padding: 6px 12px; }
+.tax-seg { grid-template-columns: repeat(3, 1fr); }
+.tax-seg button { padding: 7px 4px; white-space: nowrap; }
+.tax-seg button.active { background: var(--accent-soft); color: var(--accent); }
 .honorific-seg button.active { background: var(--accent-soft); color: var(--accent); }
 .iv-form input, .iv-form textarea {
   border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px; width: 100%;
@@ -684,6 +688,8 @@ body.invoice-viewing .iv-form { display: none; }
 .ip-table .c { text-align: center; }
 .ip-table tfoot td { font-weight: 700; background: #f6f7f9; }
 .ip-table tfoot td:first-child { text-align: center; letter-spacing: .3em; }
+.ip-table tfoot .ip-tax td { font-weight: 400; background: none; }
+.ip-table tfoot .ip-tax td:first-child { letter-spacing: normal; }
 .ip-block { margin-bottom: 14px; }
 .ip-block h3 { font-size: 13px; margin: 0 0 4px; border-left: 3px solid #1a1a1a; padding-left: 6px; }
 .ip-block p { margin: 0; min-height: 2.6em; padding-left: 9px; white-space: normal; }
@@ -1301,6 +1307,7 @@ html.private .pd-link input, html.private .pr-link input, html.private #client-s
 /* 請求書・見積書・ファイル名の画面の欄（0.64.0）。日付・数量は隠さない */
 html.private :is(#iv-form, #qt-form) :is(input:not([type="date"], [type="checkbox"], [data-qk="qty"], #qt-item-add-name), textarea),
 html.private :is(#rule-myname, #rule-activity, #f-request, #f-memo, #f-progress, #f-project-file, #publish-url, #publish-q, .work-in-memo),
+html.private :is(#f-editor, #editor-add-name, [data-out-key="to"], [data-price-key="editor"]),
 html.private :is([data-extra-key="price"], [data-out-key="amount"], [data-item-key="price"], [data-price-key][type="number"]) { -webkit-text-security: disc; }
 html.private :is([data-bank="type"], #iv-v-file, .rule-preview span, .publish-video-title, .publish-like) { filter: blur(7px); }
 /* サムネイルは、大きいとぼかしても分かるので、絵ごと消して枠だけ残す（0.64.0） */

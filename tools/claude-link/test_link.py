@@ -338,6 +338,30 @@ def main():
     check('アプリが 0.44.0 より前なら #rrggbb の色を書かない', rc == 1 and '0.44.0' in out, out)
     app()
 
+    # 消費税（0.65.0〜）
+    import anken_bills as bl
+    cases = [(n, mode) for n in (0, 1, 9, 10, 11, 109, 110, 12345, 99999, 1234567) for mode in ('none', 'add', 'in')]
+    js = ("const fs=require('fs');const m=new Function(fs.readFileSync(process.argv[1],'utf8')+';return withTax')();"
+          "console.log(JSON.stringify(JSON.parse(process.argv[2]).map(([n,t])=>m(n,t))))")
+    r = subprocess.run(['node', '-e', js, str(Path(__file__).resolve().parents[2] / 'js' / 'billing.js'), json.dumps(cases)],
+                       capture_output=True, text=True, encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    check('消費税の計算がアプリと同じ', r.returncode == 0 and json.loads(r.stdout) == [bl.with_tax(n, t) for n, t in cases], r.stdout + r.stderr)
+    check('消費税は端数切り捨て', bl.with_tax(12345, 'add')['total'] == 13579 and bl.with_tax(12345, 'in')['tax']['amount'] == 1122)
+    os.environ['FAKE_APP_VERSION'] = '0.64.0'; app(); del os.environ['FAKE_APP_VERSION']
+    rc, out = claude('setting', '--tax', 'add')
+    check('アプリが 0.65.0 より前なら消費税を書かない', rc == 1 and '0.65.0' in out, out)
+    app()
+    claude('setting', '--tax', 'add')
+    app()
+    check('消費税の設定が入る', appdata()['settings'].get('taxMode') == 'add', appdata()['settings'].get('taxMode'))
+    taxdir = tmp / 'tax'
+    rc, out = claude('invoice', '2026-11', 'サンプル客A', '--no', '1', '--csv', '--html', '--no-mark', '--out', str(taxdir))
+    made = next(taxdir.glob('*.csv')).read_text(encoding='utf-8-sig') if rc == 0 else ''
+    check('請求書に小計・消費税・合計が載る', all(x in made for x in ('小計', '消費税（10%）', '合計金額'))
+          and 'ip-tax' in next(taxdir.glob('*.html')).read_text(encoding='utf-8'), out + made)
+    claude('setting', '--tax', 'none')
+    app()
+
     # 請求書（CSV・HTML）→ 発行済み・控え
     outdir = tmp / 'invoices'
     rc, out = claude('invoice', '2026-11', 'サンプル客A', '--no', '1', '--csv', '--html', '--out', str(outdir))
@@ -347,6 +371,14 @@ def main():
           and '株式会社テスト 御中' in csv and 'テスト銀行' in csv and '1234567' in csv, out)
     app()
     r = next(r for r in appdata()['invoices'] if r['key'] == '2026-11|サンプル客A')
+    before = claude('billing', '2026-11')[1]
+    claude('setting', '--tax', 'add')
+    app()
+    r2 = next(r for r in appdata()['invoices'] if r['key'] == '2026-11|サンプル客A')
+    b2 = next(b for b in bl.bills_of(appdata()['projects'], appdata()['invoices'], '2026-11', 'サンプル客A') if b['key'] == r2['key'])
+    check('発行した後に消費税の設定を変えても、発行した分は変わらない', bl.bill_tax_mode(b2, appdata()['settings']) == 'none' and r2['snapshot'] == r['snapshot'], before)
+    claude('setting', '--tax', 'none')
+    app()
     check('請求書を作ると発行済み・控えが残る', r['invoicedAt'] == '2026-11-30' and r['snapshot']['fileName'].startswith('202611'), r)
     rc, out = claude('invoice', '2026-11', 'サンプル客A', '--no', '1', '--csv', '--out', str(tmp / 'again'))
     check('発行済みなら控えを出す（受け箱に書かない）', '控え' in out and '受け箱' not in out, out)

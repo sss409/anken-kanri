@@ -85,6 +85,8 @@ function buildApp(read, versionText) {
     todayStr: get('todayStr'),
     newId: get('newId'),
     billsOf: get('billsOf'),
+    withTax: get('withTax'),
+    billTaxMode: get('billTaxMode'),
     autoBilling: get('autoBilling'),
   };
 }
@@ -471,13 +473,16 @@ const TOOLS = [
       if (!by.size) return ok(`${month} が請求月の案件はありません`);
       let total = 0;
       const rows = [...by].map(([client, c]) => {
-        total += c.amount;
         // 同じ月に請求書が 2 枚以上ある時は、1 枚ずつの金額と状態を並べる
         const says = (b) => (b.paidAt ? `入金済み ${b.paidAt}` : b.invoicedAt ? `請求書送付 ${b.invoicedAt}` : '請求前');
         const bills = App.billsOf(data.projects, data.invoices, month, client);
+        // 請求書の額（消費税の扱いも入れる）
+        const sumOf = (b) => App.withTax(b.projects.reduce((s, p) => s + App.amountOf(p), 0), App.billTaxMode(b, data.settings)).total;
+        const billed = bills.reduce((s, b) => s + sumOf(b), 0);
+        total += billed;
         const state = bills.length === 1 ? says(bills[0])
-          : bills.map((b) => `${slipName(b)} ${yen(b.projects.reduce((s, p) => s + App.amountOf(p), 0))} ${says(b)}`).join(' ／ ');
-        return `- ${client}：${yen(c.amount)}（${c.count} 件${c.notDone ? `・うち未完了 ${c.notDone}` : ''}）｜${state}`;
+          : bills.map((b) => `${slipName(b)} ${yen(sumOf(b))} ${says(b)}`).join(' ／ ');
+        return `- ${client}：${yen(billed)}（${c.count} 件${c.notDone ? `・うち未完了 ${c.notDone}` : ''}）｜${state}`;
       });
       return ok(`${month} の請求 合計 ${yen(total)}\n${rows.join('\n')}`);
     },

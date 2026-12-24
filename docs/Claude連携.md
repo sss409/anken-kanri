@@ -85,6 +85,7 @@ Python 3.10 以上、標準ライブラリだけ。`python "E:\個人フォル�
 | 請求タブ | 「請求書を見る」（控え）・「作り直す」 | `invoice ...`（発行済みなら控えをそのまま出す。受け箱には書かない）・`invoice ... --remake`。下書きだけは `--no-mark` |
 | 請求タブ › ファイル名の画面 | ファイル名の決まり・元に戻す・自分の名前・活動名 | `setting --rule-month '{請求月}月分請求書_{自分の名前}_{宛名}' --rule-project ... \| --rule-reset`・`setting --my-name --activity` |
 | 請求書の画面 | 宛名・様／御中（クライアントごと）・自分の名前・住所・電話・メール・振込先・備考 | `setting --addressee クライアント=宛名 --honorific クライアント=御中 --my-name --zip --pref --city --building --tel --mail --bank --branch --type 普通\|当座\|貯蓄 --number --holder --note '1行目\n2行目'`（引数なしで今の値） |
+| 請求書の画面 | 消費税（まだ請求していない分の全部に使う。発行・入金の済んだ分は変わらない） | `setting --tax none\|add\|in`（なし／10%を足す／込み（内税）。アプリが 0.65.0 以降の時だけ）。見積書の消費税は 1 枚ずつ画面で選ぶ |
 | 完了済みタブ | 見る | `list --done` |
 | 完了済みタブ | 「戻す」 | `undone <案件>` |
 | 単価タブ | クライアントの単価（ショート・ロング 1本・ロング 1分）・担当編集者・委託単価 | `price <クライアント> [--short] [--long] [--long-min] [--editor] [--fee-short] [--fee-long] [--fee-long-min]`（`なし` で空に。引数なしで一覧） |

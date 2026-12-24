@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.64.0';
+const APP_VERSION = '0.65.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1828,7 +1828,10 @@ function billButtons(b) {
   return `<div class="status-pair">${make}${issued}${btn('paidAt', '入金済', '振込 未確認')}</div>`;
 }
 
-const billTotal = (b) => b.projects.reduce((s, p) => s + amountOf(p), 0);
+// 請求書 1 枚の額（消費税の扱いも入れる）
+const billTotal = (b) => withTax(b.projects.reduce((s, p) => s + amountOf(p), 0), billTaxMode(b, state.settings)).total;
+// 消費税を足した時だけ、税抜の額を小さく添える
+const untaxedNote = (billed, total) => (billed === total ? '' : `<small class="untaxed">税抜 ${yen(total)}</small>`);
 const billStateOf = (b) => (b.paidAt ? 'paid' : b.invoicedAt ? 'wait' : 'none');
 const BILL_STATE_LABEL = { none: '未請求', wait: '入金待ち', paid: '入金済' };
 const billTag = (b) => `<span class="bill-state ${billStateOf(b)}">${BILL_STATE_LABEL[billStateOf(b)]}</span>`;
@@ -2076,7 +2079,8 @@ function cell(x) {
 
 function renderBilling() {
   $('bill-label').textContent = monthLabel(state.billMonth);
-  const rows = billingRows(state.billMonth);
+  const rows = billingRows(state.billMonth)
+    .map((r) => ({ ...r, billed: billsFor(state.billMonth, r.client).reduce((s, b) => s + billTotal(b), 0) }));
   if (!rows.length) {
     $('billing').innerHTML = `<p class="empty">${monthLabel(state.billMonth)}が請求月の案件はありません。</p>` + openBillsHtml() + issuedListHtml();
     return;
@@ -2085,8 +2089,8 @@ function renderBilling() {
     short: { count: s.short.count + r.short.count, amount: s.short.amount + r.short.amount },
     long: { count: s.long.count + r.long.count, amount: s.long.amount + r.long.amount },
     total: s.total + r.total,
-    fee: s.fee + r.fee,
-  }), { short: { count: 0, amount: 0 }, long: { count: 0, amount: 0 }, total: 0, fee: 0 });
+    billed: s.billed + r.billed,
+  }), { short: { count: 0, amount: 0 }, long: { count: 0, amount: 0 }, total: 0, billed: 0 });
 
   // 委託費・純利益はディレクタータブに出す
   $('billing').innerHTML = `
@@ -2099,7 +2103,7 @@ function renderBilling() {
               <td class="name-col"><span class="client-chip">${esc(r.client)}</span>${r.pending ? `<span class="pending">未完了 ${r.pending}件</span>` : ''}</td>
               <td class="num" data-label="ショート">${cell(r.short)}</td>
               <td class="num" data-label="ロング">${cell(r.long)}</td>
-              <td class="num total" data-label="請求額">${yen(r.total)}</td>
+              <td class="num total" data-label="請求額">${yen(r.billed)}${untaxedNote(r.billed, r.total)}</td>
               <td class="status-col">${statusButtons(state.billMonth, r.client)}</td>
             </tr>`).join('')}
         </tbody>
@@ -2107,7 +2111,7 @@ function renderBilling() {
           <td class="name-col">合計</td>
           <td class="num" data-label="ショート">${cell(sum.short)}</td>
           <td class="num" data-label="ロング">${cell(sum.long)}</td>
-          <td class="num total" data-label="請求額">${yen(sum.total)}</td>
+          <td class="num total" data-label="請求額">${yen(sum.billed)}${untaxedNote(sum.billed, sum.total)}</td>
           <td class="status-col muted">${paidSummary(state.billMonth, rows)}</td>
         </tr></tfoot>
       </table>
@@ -2115,7 +2119,7 @@ function renderBilling() {
     <h3 class="section-title">内訳</h3>
     ${rows.map((r) => `
       <details class="card bill-detail" style="${clientStyle(r.client)}">
-        <summary><span class="client-chip">${esc(r.client)}</span><span>${r.items.length}件</span><b>${yen(r.total)}</b></summary>
+        <summary><span class="client-chip">${esc(r.client)}</span><span>${r.items.length}件</span><b>${yen(r.billed)}</b></summary>
         <ul>
           ${r.items.sort(byDueThenNo).map((p) => `
             <li>
@@ -2134,7 +2138,7 @@ function renderBilling() {
 
 function paidSummary(month, rows) {
   const paid = rows.flatMap((r) => billsFor(month, r.client)).filter((b) => b.paidAt).reduce((s, b) => s + billTotal(b), 0);
-  return `入金済 ${yen(paid)} / ${yen(rows.reduce((s, r) => s + r.total, 0))}`;
+  return `入金済 ${yen(paid)} / ${yen(rows.reduce((s, r) => s + r.billed, 0))}`;
 }
 
 function openBillsHtml() {

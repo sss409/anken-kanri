@@ -1,5 +1,5 @@
 // プライベート表示（0.27.0）
-// 画面共有の時に、クライアントの名前・案件名（0.53.1）・金額・自分の名前や住所などの入力欄・動画のサムネイル（0.64.0）を見せない。データは変えず、画面の文字だけを伏せる。
+// 画面共有の時に、クライアントの名前・案件名（0.53.1）・編集者と外注先の名前（0.65.0）・金額・自分の名前や住所などの入力欄・動画のサムネイル（0.64.0）を見せない。データは変えず、画面の文字だけを伏せる。
 // オフに戻すと、伏せた文字は元に戻る（伏せた後にアプリが書き換えた所は、アプリの新しい文字のまま）。
 // 入力欄とサムネイルは style.css で隠す。欄を足したら、隠すか、tools/private_check.js の「隠さなくてよい欄」に入れる。
 // 請求書の用紙（#invoice-paper）は文字を変えずにぼかすだけ（PDF は用紙の写しから作るため）。
@@ -15,6 +15,7 @@ const privateState = {
   masked: [],    // [{ node, attr, original, shown }]（attr が null なら文字のノード）
   names: [],     // 伏せるクライアント名（長い順）
   titles: [],    // 伏せる案件名（長い順・0.53.1）
+  shortRe: null, // 2 文字までの編集者・外注先の名前（前後に区切りがある所だけ伏せる・0.65.0）
 };
 
 const isPrivate = () => privateState.on;
@@ -40,12 +41,28 @@ function privateTitles() {
   return [...set].filter((t) => t).sort((a, b) => b.length - a.length);
 }
 
+// 伏せる編集者・外注先の名前（0.65.0）
+function privateWorkerNames() {
+  const set = new Set(editorNames());
+  for (const c of Object.values(state.settings?.clientPrices ?? {})) set.add(c?.editor);
+  for (const p of state.projects) for (const x of outsourcesOf(p)) set.add(x.to);
+  return [...set].map((n) => (n ?? '').trim()).filter((n) => n).sort((a, b) => b.length - a.length);
+}
+
+// 短い名前は、画面の言葉の一部まで伏せないよう、前後が空白・かっこ・区切り・「を」・端の所だけ
+function privateShortRe(names) {
+  if (!names.length) return null;
+  const alt = names.map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  return new RegExp(`(^|[\\s（(「・：:、,/])(?:${alt})(?=$|[\\s）)」・：:、,/を])`, 'g');
+}
+
 function privateMaskText(s) {
   const whole = s.trim();
   if (whole && privateState.titles.includes(whole)) return s.replace(whole, PRIVATE_MASK_TITLE);
   let out = s.replace(PRIVATE_MONEY_RE, PRIVATE_MASK_MONEY);
   for (const t of privateState.titles) if (t.length >= 4 && out.includes(t)) out = out.split(t).join(PRIVATE_MASK_TITLE);
   for (const n of privateState.names) if (out.includes(n)) out = out.split(n).join(PRIVATE_MASK_NAME);
+  if (privateState.shortRe) out = out.replace(privateState.shortRe, `$1${PRIVATE_MASK_NAME}`);
   return out;
 }
 
@@ -74,8 +91,11 @@ function privateMaskNode(node) {
 
 function privateScan(root) {
   privateState.observer?.disconnect();
-  privateState.names = privateClientNames();
+  const workers = privateWorkerNames();
+  privateState.names = [...new Set([...privateClientNames(), ...workers.filter((n) => n.length > 2)])].sort((a, b) => b.length - a.length);
+  privateState.shortRe = privateShortRe(workers.filter((n) => n.length <= 2));
   privateState.titles = privateTitles();
+  privateToggleSuggestions(true);   // オンの間に描き直された欄の候補も外す
   privateMaskNode(root);
   // 消えたノードの記録は捨てる
   privateState.masked = privateState.masked.filter((r) => r.node.isConnected);
@@ -90,9 +110,10 @@ function privateRestore() {
   privateState.masked = [];
 }
 
-// クライアント名の候補（入力欄の下に出る一覧）は、オンの間は外す（0.27.1）
+// クライアント・編集者・外注先の名前の候補（入力欄の下に出る一覧）は、オンの間は外す（0.27.1・0.65.0）
 function privateToggleSuggestions(on) {
-  for (const input of document.querySelectorAll('input[list="client-options"], input[data-private-list]')) {
+  const lists = ['client-options', 'editor-options', 'outsource-to-options'].map((id) => `input[list="${id}"]`).join(',');
+  for (const input of document.querySelectorAll(`${lists}, input[data-private-list]`)) {
     if (on && input.getAttribute('list')) { input.dataset.privateList = input.getAttribute('list'); input.removeAttribute('list'); }
     else if (!on && input.dataset.privateList) { input.setAttribute('list', input.dataset.privateList); delete input.dataset.privateList; }
   }
@@ -101,7 +122,7 @@ function privateToggleSuggestions(on) {
 function applyPrivate(on) {
   privateState.on = on;
   document.documentElement.classList.toggle('private', on);
-  privateToggleSuggestions(on);
+  if (!on) privateToggleSuggestions(false);
   if (on) {
     if (!privateState.observer) {
       privateState.observer = new MutationObserver((list) => {
@@ -119,7 +140,7 @@ function applyPrivate(on) {
   const btn = $('btn-private');
   if (btn) {
     btn.classList.toggle('on', on);
-    btn.title = on ? 'プライベート表示をやめる（名前・案件名・金額・サムネイルを出す）' : 'プライベート表示（画面共有の時に名前・案件名・金額・サムネイルを隠す）';
+    btn.title = on ? 'プライベート表示をやめる（クライアント・編集者・外注先の名前、案件名、金額、サムネイルを出す）' : 'プライベート表示（画面共有の時にクライアント・編集者・外注先の名前、案件名、金額、サムネイルを隠す）';
     btn.setAttribute('aria-label', btn.title);
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
   }
@@ -130,5 +151,5 @@ function applyPrivate(on) {
 function setPrivate(on) {
   prefSet('private', on ? '1' : '0');
   applyPrivate(on);
-  showToast(on ? 'プライベート表示：名前・案件名・金額・サムネイルを隠しました' : 'プライベート表示をやめました', null);
+  showToast(on ? 'プライベート表示：名前（編集者・外注先も）・案件名・金額・サムネイルを隠しました' : 'プライベート表示をやめました', null);
 }

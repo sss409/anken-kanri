@@ -65,6 +65,43 @@ function rebillClient(projects, invoices, settings, client) {
     .filter(({ p, np }) => p.billingMonth !== np.billingMonth).map(({ np }) => np);
 }
 
+// ---------- 消費税（0.65.0） ----------
+// 請求書 1 枚の合計に対して計算し、端数は切り捨てる。案件ごとの金額・ディレクタータブは税抜のまま
+// Claude 連携（tools/claude-link/anken_bills.py）も同じ計算。直したら両方そろえる
+
+const TAX_RATE = 10;
+const TAX_MODES = { none: 'なし', add: '10%を足す', in: '込み（内税）' };
+
+// 設定・見積書・請求の記録の taxMode を読む（無い・知らない値は「なし」）
+const taxModeOf = (x) => (Object.hasOwn(TAX_MODES, x?.taxMode ?? '') ? x.taxMode : 'none');
+
+// 請求書・見積書に載せる合計。「なし」の時は tax を付けない（0.64 までの控えと同じ形）
+function withTax(sum, mode) {
+  if (mode === 'add') {
+    const amount = Math.floor((sum * TAX_RATE) / 100);
+    return { total: sum + amount, tax: { mode, rate: TAX_RATE, subtotal: sum, amount } };
+  }
+  if (mode === 'in') {
+    const amount = Math.floor((sum * TAX_RATE) / (100 + TAX_RATE));
+    return { total: sum, tax: { mode, rate: TAX_RATE, subtotal: sum - amount, amount } };
+  }
+  return { total: sum };
+}
+
+// 用紙と CSV の合計の行（[見出し, 金額]）
+function taxLines(d) {
+  const t = d.tax;
+  if (!t) return [['合計金額', d.total]];
+  if (t.mode === 'add') return [['小計', t.subtotal], [`消費税（${t.rate}%）`, t.amount], ['合計金額', d.total]];
+  return [['合計金額', d.total], [`うち消費税（${t.rate}%）`, t.amount]];
+}
+
+// 控え（発行した請求書）の税の扱い
+const snapshotTaxMode = (snap) => taxModeOf({ taxMode: snap?.data?.tax?.mode });
+
+// 請求書 1 枚の税の扱い：まだ請求していない分は今の設定、請求した分はその時の扱いのまま
+const billTaxMode = (b, settings) => (b.type === 'open' ? taxModeOf(settings) : b.taxMode ?? 'none');
+
 // ---------- 請求書 1 枚ずつ ----------
 // 請求の記録（invoices）のキー：1 枚目は「YYYY-MM|クライアント」（今まで通り）、追加の請求書は「YYYY-MM|クライアント|2」…
 // 発行か入金の付いた記録には、入れた動画を projectIds に残す。あとから増えた動画は未請求のまま残る
@@ -116,10 +153,12 @@ function billsOf(projects, invoices, month, client) {
     const ids = new Set(mine.map((p) => p.id));
     rest = rest.filter((p) => !ids.has(p.id));
     const single = mine.every((p) => p.invoicedAt) ? mine.map((p) => p.invoicedAt).sort().at(-1) : null;
-    bills.push({ type: 'month', key: r.key, projectId: null, month, client, projects: mine, invoicedAt: r.invoicedAt || single, paidAt: r.paidAt ?? null });
+    bills.push({ type: 'month', key: r.key, projectId: null, month, client, projects: mine, invoicedAt: r.invoicedAt || single, paidAt: r.paidAt ?? null,
+      taxMode: r.invoicedAt && r.snapshot ? snapshotTaxMode(r.snapshot) : taxModeOf(r) });
   }
   for (const p of rest.filter((x) => x.invoicedAt || x.paidAt)) {
-    bills.push({ type: 'project', key: null, projectId: p.id, month, client, projects: [p], invoicedAt: p.invoicedAt ?? null, paidAt: p.paidAt ?? null });
+    bills.push({ type: 'project', key: null, projectId: p.id, month, client, projects: [p], invoicedAt: p.invoicedAt ?? null, paidAt: p.paidAt ?? null,
+      taxMode: p.invoicedAt ? snapshotTaxMode(p.invoiceSnapshot) : 'none' });
   }
   rest = rest.filter((p) => !p.invoicedAt && !p.paidAt);
   if (rest.length) {
@@ -154,7 +193,14 @@ function freezeInvoices(projects, invoices) {
 // 発行・入金を書き換えた後の形。両方とも未に戻ったら中身を外して「未請求」に戻す
 function withInvoicePatch(r, patch, projects, settings) {
   const nr = { ...r, ...patch };
-  if (!isActiveInvoice(nr)) { nr.projectIds = null; return nr; }
+  if (!isActiveInvoice(nr)) {
+    nr.projectIds = null;
+    if (nr.taxMode) nr.taxMode = null;
+    return nr;
+  }
+  // 請求した時の税の扱いを残す（あとで設定を変えても、請求した額は変わらない）
+  const mode = patch.snapshot ? snapshotTaxMode(patch.snapshot) : isActiveInvoice(r) ? taxModeOf(r) : taxModeOf(settings);
+  if (mode !== taxModeOf(r)) nr.taxMode = mode;
   if (!Array.isArray(nr.projectIds)) nr.projectIds = readyToBill(projects, settings).map((p) => p.id);
   return nr;
 }
