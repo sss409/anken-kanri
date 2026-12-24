@@ -654,6 +654,11 @@ def main():
 
     test_billing(claude, app, appdata, link)
 
+    # 請求書の用紙の見た目は、アプリと連携で同じ決まりを使う（D-242）
+    root = Path(__file__).resolve().parents[2]
+    paper = [f.read_text(encoding='utf-8').split('/* 用紙ここから */')[1].split('/* 用紙ここまで */')[0] for f in (root / 'style.css', root / 'tools' / 'claude-link' / 'anken.py')]
+    check('用紙: アプリと連携の配置の決まりが同じ', paper[0] == paper[1])
+
     print(f'\n{sum(OK)}/{len(OK)} OK  （一時フォルダ {tmp}）')
     return 0 if all(OK) else 1
 

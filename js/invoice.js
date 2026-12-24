@@ -475,6 +475,9 @@ function closeInvoice() {
   inv.snapshot = null;
 }
 
+// 用紙の表の中の数字（今までの請求書と同じく ¥ を付けない）
+const paperNum = (n) => Math.round(n || 0).toLocaleString('ja-JP');
+
 function renderInvoicePaper() {
   const d = currentData();
   const rows = [...d.items];
@@ -482,29 +485,28 @@ function renderInvoicePaper() {
   const lines = (s) => esc(s).replace(/\n/g, '<br>');
   const L = paperLabels();
   $('invoice-paper').innerHTML = `
-    <h1 class="ip-title">${L.title}</h1>
-    <div class="ip-issue">${L.issue}: ${jpDate(d.issue)}</div>
-    <div class="ip-parties">
-      <div class="ip-to">${esc(d.to)}<span>${honorificOf(d)}</span></div>
+    <div class="ip-head">
+      <h1 class="ip-title">${L.title}</h1>
+      <div class="ip-issue"><span>${L.issue}:</span>${jpDate(d.issue)}</div>
+      <div class="ip-to">${esc(d.to)}<span>${honorificOf(d)}</span>${d.subject ? `<div class="ip-subject">件名：${esc(d.subject)}</div>` : ''}</div>
+      <div class="ip-amount"><span>${L.amount}</span><b>${yen(d.total)}</b></div>
       <div class="ip-from">
         <div class="ip-from-name">${esc(d.myName)}</div>
         ${d.address.map((l) => `<div>${esc(l)}</div>`).join('')}
-        ${d.tel ? `<div>TEL：${esc(d.tel)}</div>` : ''}
-        ${d.mail ? `<div class="ip-mail">Mail：${esc(d.mail)}</div>` : ''}
+        ${d.tel ? `<div>TEL: ${esc(d.tel)}</div>` : ''}
+        ${d.mail ? `<div class="ip-mail">Mail: ${esc(d.mail)}</div>` : ''}
       </div>
     </div>
-    ${d.subject ? `<div class="ip-subject">件名：${esc(d.subject)}</div>` : ''}
-    <div class="ip-amount"><span>${L.amount}</span><b>${yen(d.total)}</b></div>
     <table class="ip-table">
       <thead><tr><th>No.</th><th>品名・作業内容</th><th>数量</th><th>単価</th><th>金額</th></tr></thead>
       <tbody>${rows.map((r) => (r
-        ? `<tr><td class="c">${r.no}</td><td>${esc(r.name)}</td><td class="n">${r.qty}${r.unit ? `<small>${esc(r.unit)}</small>` : ''}</td><td class="n">${yen(r.price)}</td><td class="n">${yen(r.amount)}</td></tr>`
+        ? `<tr><td class="c">${r.no}</td><td>${esc(r.name)}</td><td class="c">${r.qty}${r.unit ? `<small>${esc(r.unit)}</small>` : ''}</td><td class="n">${paperNum(r.price)}</td><td class="n">${paperNum(r.amount)}</td></tr>`
         : '<tr><td></td><td></td><td></td><td></td><td></td></tr>')).join('')}</tbody>
-      <tfoot>${totalLines(d, L.net).map(([label, n]) => `<tr${label === finalLabel(d, L.net) ? '' : ' class="ip-tax"'}><td colspan="4">${label}</td><td class="n">${n < 0 ? `-${yen(-n)}` : yen(n)}</td></tr>`).join('')}</tfoot>
+      <tfoot>${totalLines(d, L.net).map(([label, n]) => `<tr${label === finalLabel(d, L.net) ? '' : ' class="ip-tax"'}><td colspan="4">${label}</td><td class="n">${paperNum(n)}</td></tr>`).join('')}</tfoot>
     </table>
-    ${L.bank ? `<div class="ip-block"><h3>お振込先</h3><p>${d.bank.map(esc).join('<br>')}</p></div>` : ''}
-    <div class="ip-due">${L.due}: ${jpDate(d.due)}</div>
-    <div class="ip-block"><h3>備考</h3><p>${lines(d.note)}</p></div>`;
+    ${L.bank ? `<table class="ip-box"><tr><th>お振込先</th></tr><tr><td>${d.bank.map(esc).join('　')}</td></tr></table>` : ''}
+    <div class="ip-due">${L.due}:<span>${jpDate(d.due)}</span></div>
+    <table class="ip-box"><tr><th>備考</th></tr><tr><td class="ip-note">${lines(d.note)}</td></tr></table>`;
   layoutInvoicePages();
 }
 

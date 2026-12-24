@@ -672,34 +672,41 @@ body.invoice-viewing .iv-form { display: none; }
   box-shadow: 0 4px 24px rgba(0, 0, 0, .15); font-size: 13px; line-height: 1.5;
   font-family: "Yu Gothic", "YuGothic", "Meiryo", sans-serif;
 }
-.ip-title { text-align: center; font-size: 28px; letter-spacing: .4em; margin: 0 0 18px; font-weight: 700; }
-.ip-issue { text-align: right; margin-bottom: 18px; }
-.ip-parties { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 24px; }
-.ip-to { font-size: 18px; font-weight: 700; border-bottom: 1px solid #1a1a1a; padding: 0 4px 4px; min-width: 50%; }
-.ip-to span { margin-left: 12px; font-weight: normal; }
-.ip-from { text-align: right; font-size: 12px; line-height: 1.6; }
-.ip-from-name { font-size: 15px; font-weight: 600; margin-bottom: 2px; }
-/* メールアドレスは高さに数えない。数えると、宛名・請求額・表が 1 行分下がる（0.67.1） */
-.ip-mail { height: 0; white-space: nowrap; }
-.ip-amount { display: inline-flex; align-items: baseline; gap: 24px; border-bottom: 2px solid #1a1a1a; padding: 0 4px 6px; margin-bottom: 24px; }
-.ip-amount span { font-size: 14px; }
-.ip-amount b { font-size: 24px; }
-.ip-table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
-.ip-table th, .ip-table td { border: 1px solid #555; padding: 4px 8px; height: 26px; }
-.ip-table th { background: #eef0f3; font-weight: 600; font-size: 12px; }
-.ip-table th:nth-child(1) { width: 8%; }
-.ip-table th:nth-child(3) { width: 10%; }
-.ip-table th:nth-child(4), .ip-table th:nth-child(5) { width: 16%; }
-.ip-table .n { text-align: right; font-variant-numeric: tabular-nums; }
+/* 用紙の配置は、今まで送っていた請求書（表計算で作っていた物）と同じにする（0.67.2・D-242）。
+   頭の部分は位置を固定し、住所の行数・メールアドレス・件名の有り無しで、宛名・請求額・表が動かないようにする。
+   「用紙ここから」〜「用紙ここまで」は style.css と tools/claude-link/anken.py で同じ文字にする（test_link.py が比べる） */
+/* 用紙ここから */
+.ip-head { position: relative; height: 241px; line-height: 1.2; }
+.ip-title { position: absolute; left: 0; right: 0; top: 30px; margin: 0; text-align: center; font-size: 26px; line-height: 1.2; font-weight: 700; letter-spacing: 0; }
+.ip-issue { position: absolute; right: 5px; top: 86px; font-size: 11.7px; }
+.ip-issue span { margin-right: 28px; }
+.ip-to { position: absolute; left: 0; top: 96px; width: 392px; height: 66px; padding: 7px 4px 0; overflow: hidden; border-top: 2px solid #111; font-size: 13px; }
+.ip-to span { margin-left: 13px; }
+.ip-subject { margin-top: 8px; font-size: 12px; }
+.ip-amount { position: absolute; left: 0; top: 164px; width: 392px; height: 40px; border-bottom: 4px double #111; font-weight: 700; }
+.ip-amount span { position: absolute; left: 4px; top: 0; font-size: 13px; }
+.ip-amount b { position: absolute; right: 8px; top: 12px; font-size: 20.8px; line-height: 1.2; }
+.ip-from { position: absolute; right: 0; top: 146px; width: max-content; min-width: 206px; max-width: 272px; height: 86px; display: flex; flex-direction: column; font-size: 10.4px; }
+.ip-from > div { flex: 0 1 21.4px; }
+.ip-from .ip-from-name { font-size: 11.7px; }
+.ip-table, .ip-box { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 11.5px; line-height: 1.2; }
+.ip-table th, .ip-table td, .ip-box th, .ip-box td { box-sizing: border-box; height: 20.5px; padding: 2px 4px; border: 1px solid #222; overflow-wrap: anywhere; }
+.ip-table th, .ip-box th { background: #d6dce4; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.ip-table th:nth-child(1) { width: 14.6%; }
+.ip-table th:nth-child(3) { width: 10.4%; }
+.ip-table th:nth-child(4) { width: 14.6%; }
+.ip-table th:nth-child(5) { width: 16.7%; }
+.ip-table .n, .ip-table tfoot td { text-align: right; font-variant-numeric: tabular-nums; }
 .ip-table .c { text-align: center; }
-.ip-table tfoot td { font-weight: 700; background: #f6f7f9; }
-.ip-table tfoot td:first-child { text-align: center; letter-spacing: .3em; }
-.ip-table tfoot .ip-tax td { font-weight: 400; background: none; }
-.ip-table tfoot .ip-tax td:first-child { letter-spacing: normal; }
-.ip-block { margin-bottom: 14px; }
-.ip-block h3 { font-size: 13px; margin: 0 0 4px; border-left: 3px solid #1a1a1a; padding-left: 6px; }
-.ip-block p { margin: 0; min-height: 2.6em; padding-left: 9px; white-space: normal; }
-.ip-due { margin-bottom: 14px; font-weight: 600; }
+.ip-table tfoot td { font-weight: 700; font-size: 13.3px; }
+.ip-table tfoot .ip-tax td { font-weight: 400; font-size: 11.5px; }
+.ip-box { margin-top: 21px; }
+.ip-box th { text-align: left; }
+.ip-due { position: relative; margin: 30px 0 0; padding-left: 4px; font-size: 11.7px; line-height: 1.2; font-weight: 700; }
+.ip-due span { position: absolute; left: 304px; font-weight: 400; }
+.ip-due + .ip-box { margin-top: 18px; }
+.ip-box .ip-note { height: 41px; vertical-align: top; }
+/* 用紙ここまで */
 
 @media (max-width: 860px) {
   .iv-body { grid-template-columns: minmax(0, 1fr); padding: 12px; }
@@ -709,8 +716,6 @@ body.invoice-viewing .iv-form { display: none; }
   .iv-bar h2 { flex-basis: 100%; order: 3; font-size: 14px; }
   .iv-actions { margin-left: auto; }
   .invoice-paper:not(.pdf-render) { padding: 24px 16px; font-size: 11px; }
-  .invoice-paper:not(.pdf-render) .ip-title { font-size: 22px; }
-  .invoice-paper:not(.pdf-render) .ip-table th, .invoice-paper:not(.pdf-render) .ip-table td { padding: 3px 4px; height: 22px; }
 }
 
 /* 印刷（PDFに保存）では用紙だけを出す */
@@ -723,7 +728,6 @@ body.invoice-viewing .iv-form { display: none; }
   .iv-body { display: block; padding: 0; max-width: none; }
   .iv-paper-wrap { overflow: visible; }
   .invoice-paper { box-shadow: none; max-width: none; padding: 0; font-size: 12px; }
-  .ip-table th, .ip-table tfoot td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
 
 /* ---------- データの扱いについて ---------- */
@@ -1337,7 +1341,7 @@ html.private .private-banner {
 .private-btn.on { border-color: var(--accent); }
 
 /* PDF の 1 ページ（A4・794×1123px）。2 枚以上の時は下にページ番号（0.28.0） */
-.invoice-paper.pdf-page { position: relative; box-sizing: border-box; overflow: hidden; padding: 36px 52px; }
+.invoice-paper.pdf-page { position: relative; box-sizing: border-box; overflow: hidden; padding: 36px 60px 36px 61px; }
 .pdf-page-no { position: absolute; left: 0; right: 0; bottom: 18px; text-align: center; font-size: 11px; color: #555; }
 
 /* 画面の請求書：PDF と同じページを縦に並べ、幅に合わせて縮める（0.28.1） */
@@ -1364,7 +1368,6 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .qt-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .qt-actions #qt-delete { margin-left: auto; }
 .qt-linked { margin: 0; font-size: 12px; color: var(--muted); }
-.ip-subject { font-size: 14px; margin-bottom: 10px; }
 .quote-filter { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .quote-filter .chip-btn.on { outline: 2px solid var(--accent); outline-offset: 1px; }
 .quote-status { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }

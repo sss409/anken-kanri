@@ -1905,36 +1905,46 @@ def jp_date(s: str) -> str:
 
 PAPER_CSS = '''
 @page { size: A4; margin: 0; }
+* { box-sizing: border-box; }
 html, body { margin: 0; background: #fff; }
 /* アプリの PDF と同じ：A4 の幅（794px）の用紙を描き、高さがはみ出す時は 1 枚に収まるよう縮める */
-.invoice-paper { box-sizing: border-box; width: 794px; margin: 0 auto; padding: 48px 52px; background: #fff; color: #1a1a1a;
+.invoice-paper { box-sizing: border-box; width: 794px; margin: 0 auto; padding: 36px 60px 36px 61px; background: #fff; color: #1a1a1a;
   font-size: 13px; line-height: 1.5; font-family: "Yu Gothic", "YuGothic", "Meiryo", sans-serif; }
-.ip-title { text-align: center; font-size: 28px; letter-spacing: .4em; margin: 0 0 18px; font-weight: 700; }
-.ip-issue { text-align: right; margin-bottom: 18px; }
-.ip-parties { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-bottom: 24px; }
-.ip-to { font-size: 18px; font-weight: 700; border-bottom: 1px solid #1a1a1a; padding: 0 4px 4px; min-width: 50%; }
-.ip-to span { margin-left: 12px; font-weight: normal; }
-.ip-from { text-align: right; font-size: 12px; line-height: 1.6; }
-.ip-from-name { font-size: 15px; font-weight: 600; margin-bottom: 2px; }
-/* メールアドレスは高さに数えない。数えると、宛名・請求額・表が 1 行分下がる（0.67.1） */
-.ip-mail { height: 0; white-space: nowrap; }
-.ip-amount { display: inline-flex; align-items: baseline; gap: 24px; border-bottom: 2px solid #1a1a1a; padding: 0 4px 6px; margin-bottom: 24px; }
-.ip-amount span { font-size: 14px; } .ip-amount b { font-size: 24px; }
-.ip-table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
-.ip-table th, .ip-table td { border: 1px solid #555; padding: 4px 8px; height: 26px; }
-.ip-table th { background: #eef0f3; font-weight: 600; font-size: 12px; }
-.ip-table th:nth-child(1) { width: 8%; } .ip-table th:nth-child(3) { width: 10%; }
-.ip-table th:nth-child(4), .ip-table th:nth-child(5) { width: 16%; }
-.ip-table .n { text-align: right; font-variant-numeric: tabular-nums; } .ip-table .c { text-align: center; }
-.ip-table tfoot td { font-weight: 700; background: #f6f7f9; }
-.ip-table tfoot td:first-child { text-align: center; letter-spacing: .3em; }
-.ip-table tfoot .ip-tax td { font-weight: 400; background: none; }
-.ip-table tfoot .ip-tax td:first-child { letter-spacing: normal; }
-.ip-table th, .ip-table tfoot td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-.ip-block { margin-bottom: 14px; }
-.ip-block h3 { font-size: 13px; margin: 0 0 4px; border-left: 3px solid #1a1a1a; padding-left: 6px; }
-.ip-block p { margin: 0; min-height: 2.6em; padding-left: 9px; }
-.ip-due { margin-bottom: 14px; font-weight: 600; }
+/* 用紙の配置は、今まで送っていた請求書（表計算で作っていた物）と同じにする（0.67.2・D-242）。
+   頭の部分は位置を固定し、住所の行数・メールアドレス・件名の有り無しで、宛名・請求額・表が動かないようにする。
+   「用紙ここから」〜「用紙ここまで」は style.css と tools/claude-link/anken.py で同じ文字にする（test_link.py が比べる） */
+/* 用紙ここから */
+.ip-head { position: relative; height: 241px; line-height: 1.2; }
+.ip-title { position: absolute; left: 0; right: 0; top: 30px; margin: 0; text-align: center; font-size: 26px; line-height: 1.2; font-weight: 700; letter-spacing: 0; }
+.ip-issue { position: absolute; right: 5px; top: 86px; font-size: 11.7px; }
+.ip-issue span { margin-right: 28px; }
+.ip-to { position: absolute; left: 0; top: 96px; width: 392px; height: 66px; padding: 7px 4px 0; overflow: hidden; border-top: 2px solid #111; font-size: 13px; }
+.ip-to span { margin-left: 13px; }
+.ip-subject { margin-top: 8px; font-size: 12px; }
+.ip-amount { position: absolute; left: 0; top: 164px; width: 392px; height: 40px; border-bottom: 4px double #111; font-weight: 700; }
+.ip-amount span { position: absolute; left: 4px; top: 0; font-size: 13px; }
+.ip-amount b { position: absolute; right: 8px; top: 12px; font-size: 20.8px; line-height: 1.2; }
+.ip-from { position: absolute; right: 0; top: 146px; width: max-content; min-width: 206px; max-width: 272px; height: 86px; display: flex; flex-direction: column; font-size: 10.4px; }
+.ip-from > div { flex: 0 1 21.4px; }
+.ip-from .ip-from-name { font-size: 11.7px; }
+.ip-table, .ip-box { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 11.5px; line-height: 1.2; }
+.ip-table th, .ip-table td, .ip-box th, .ip-box td { box-sizing: border-box; height: 20.5px; padding: 2px 4px; border: 1px solid #222; overflow-wrap: anywhere; }
+.ip-table th, .ip-box th { background: #d6dce4; font-weight: 700; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.ip-table th:nth-child(1) { width: 14.6%; }
+.ip-table th:nth-child(3) { width: 10.4%; }
+.ip-table th:nth-child(4) { width: 14.6%; }
+.ip-table th:nth-child(5) { width: 16.7%; }
+.ip-table .n, .ip-table tfoot td { text-align: right; font-variant-numeric: tabular-nums; }
+.ip-table .c { text-align: center; }
+.ip-table tfoot td { font-weight: 700; font-size: 13.3px; }
+.ip-table tfoot .ip-tax td { font-weight: 400; font-size: 11.5px; }
+.ip-box { margin-top: 21px; }
+.ip-box th { text-align: left; }
+.ip-due { position: relative; margin: 30px 0 0; padding-left: 4px; font-size: 11.7px; line-height: 1.2; font-weight: 700; }
+.ip-due span { position: absolute; left: 304px; font-weight: 400; }
+.ip-due + .ip-box { margin-top: 18px; }
+.ip-box .ip-note { height: 41px; vertical-align: top; }
+/* 用紙ここまで */
 '''
 INVOICE_ROWS = 20
 
@@ -1943,21 +1953,21 @@ def paper_html(d: dict, title: str) -> str:
     e = html.escape
     rows = list(d['items']) + [None] * max(0, INVOICE_ROWS - len(d['items']))
     body = ''.join(
-        f'<tr><td class="c">{r["no"]}</td><td>{e(str(r["name"]))}</td><td class="n">{fmt_num(r["qty"])}</td><td class="n">{yen(r["price"] or 0)}</td><td class="n">{yen(r["amount"])}</td></tr>'
+        f'<tr><td class="c">{r["no"]}</td><td>{e(str(r["name"]))}</td><td class="c">{fmt_num(r["qty"])}</td><td class="n">{int(round(r["price"] or 0)):,}</td><td class="n">{int(round(r["amount"])):,}</td></tr>'
         if r else '<tr><td></td><td></td><td></td><td></td><td></td></tr>' for r in rows)
-    foot = ''.join(f'<tr{"" if k == bl.final_label(d) else " class=ip-tax"}><td colspan="4">{k}</td><td class="n">{"-" + yen(-n) if n < 0 else yen(n)}</td></tr>' for k, n in bl.total_lines(d))
+    foot = ''.join(f'<tr{"" if k == bl.final_label(d) else " class=ip-tax"}><td colspan="4">{k}</td><td class="n">{int(round(n)):,}</td></tr>' for k, n in bl.total_lines(d))
     return f'''<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>{e(title)}</title><style>{PAPER_CSS}</style></head><body>
 <div class="invoice-paper">
-<h1 class="ip-title">請求書</h1>
-<div class="ip-issue">発効日: {jp_date(d["issue"])}</div>
-<div class="ip-parties"><div class="ip-to">{e(d["to"])}<span>{e(d.get("honorific") or "様")}</span></div>
-<div class="ip-from"><div class="ip-from-name">{e(d["myName"])}</div>{"".join(f"<div>{e(x)}</div>" for x in d["address"])}{f"<div>TEL：{e(d['tel'])}</div>" if d.get("tel") else ""}{f"<div class='ip-mail'>Mail：{e(d['mail'])}</div>" if d.get("mail") else ""}</div></div>
+<div class="ip-head"><h1 class="ip-title">請求書</h1>
+<div class="ip-issue"><span>発効日:</span>{jp_date(d["issue"])}</div>
+<div class="ip-to">{e(d["to"])}<span>{e(d.get("honorific") or "様")}</span></div>
 <div class="ip-amount"><span>今回御請求額</span><b>{yen(d["total"])}</b></div>
+<div class="ip-from"><div class="ip-from-name">{e(d["myName"])}</div>{"".join(f"<div>{e(x)}</div>" for x in d["address"])}{f"<div>TEL: {e(d['tel'])}</div>" if d.get("tel") else ""}{f"<div class='ip-mail'>Mail: {e(d['mail'])}</div>" if d.get("mail") else ""}</div></div>
 <table class="ip-table"><thead><tr><th>No.</th><th>品名・作業内容</th><th>数量</th><th>単価</th><th>金額</th></tr></thead>
 <tbody>{body}</tbody><tfoot>{foot}</tfoot></table>
-<div class="ip-block"><h3>お振込先</h3><p>{"<br>".join(e(x) for x in d["bank"])}</p></div>
-<div class="ip-due">お支払期限: {jp_date(d["due"])}</div>
-<div class="ip-block"><h3>備考</h3><p>{e(d.get("note") or "").replace(chr(10), "<br>")}</p></div>
+<table class="ip-box"><tr><th>お振込先</th></tr><tr><td>{"　".join(e(x) for x in d["bank"])}</td></tr></table>
+<div class="ip-due">お支払期限:<span>{jp_date(d["due"])}</span></div>
+<table class="ip-box"><tr><th>備考</th></tr><tr><td class="ip-note">{e(d.get("note") or "").replace(chr(10), "<br>")}</td></tr></table>
 </div>
 <script>const p = document.querySelector('.invoice-paper'); const h = p.getBoundingClientRect().height;
 if (h > 1120) p.style.zoom = String(1120 / h);</script>
