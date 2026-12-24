@@ -74,6 +74,7 @@ function quoteData() {
     myName: s.myName ?? '',
     address: addressLines(s.myAddressInfo ?? (s.myAddress ? { city: s.myAddress.replace(/\s*\n\s*/g, ' ') } : {})),
     tel: s.myTel ?? '',
+    mail: s.myMail ?? '',
     issue: q?.issue ?? '',
     due: q?.validUntil ?? '',
     bank: [],

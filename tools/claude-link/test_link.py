@@ -282,7 +282,7 @@ def main():
     claude('price', '新しいクライアント', '--add')
     claude('editor', 'add', '担当サンプル')
     claude('extra-item', 'add', 'サムネイル', '2000')
-    claude('setting', '--my-name', 'テスト 太郎', '--bank', 'テスト銀行', '--number', '1234567', '--addressee', 'サンプル客A=株式会社テスト',
+    claude('setting', '--my-name', 'テスト 太郎', '--mail', 'test@example.com', '--bank', 'テスト銀行', '--number', '1234567', '--addressee', 'サンプル客A=株式会社テスト',
            '--honorific', 'サンプル客A=御中', '--rule-month', '{年}{請求月}_{宛名}')
     # 取り込む前にアプリで別のクライアントの単価を変える → 両方残る
     d = appdata()
@@ -296,7 +296,7 @@ def main():
           and st['clientColors']['サンプル客A'] == 29 and st['clientLinks']['サンプル客A']['x'] == 'https://x.com/example', json.dumps(st, ensure_ascii=False))
     check('別の所の変更は両方残る（設定）', cp.get('サンプル客B') == {'short': 4000} and '新しいクライアント' in cp, out)
     check('委託先・追加料金の項目・請求書の設定', st['editors'] == ['担当サンプル'] and st['extraItems'] == [{'name': 'サムネイル', 'price': 2000}]
-          and st['myName'] == 'テスト 太郎' and st['bankInfo']['number'] == '1234567' and st['addressees']['サンプル客A'] == '株式会社テスト'
+          and st['myName'] == 'テスト 太郎' and st['myMail'] == 'test@example.com' and st['bankInfo']['number'] == '1234567' and st['addressees']['サンプル客A'] == '株式会社テスト'
           and st['honorifics']['サンプル客A'] == '御中' and st['fileNameRules']['month'] == '{年}{請求月}_{宛名}', json.dumps(st, ensure_ascii=False))
     check('アイコンの画像はそのまま', st['clientIcons'] == {'サンプル客A': {'src': 'data:x'}})
     claude('price', '新しいクライアント', '--clear')

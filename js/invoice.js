@@ -1,6 +1,6 @@
 // 請求書を作る：docs/請求書テンプレート.csv と同じ並びで、画面で確かめて PDF（印刷）か CSV で保存する
 // 作り方は 2 通り：クライアント別（請求月の案件をまとめて・月末請求）と、案件別（単発の案件 1 件だけ）
-// 宛名・自分の名前・住所・電話番号・振込先・備考は設定として保存し、同期する
+// 宛名・自分の名前・住所・電話番号・メールアドレス・振込先・備考は設定として保存し、同期する
 // 保存した請求書は「控え」としてそのままの中身を残し、あとから見られる
 //   クライアント別は請求状態のレコード（invoices）の snapshot、案件別は案件の invoiceSnapshot に入れる（どちらも同期される）
 
@@ -105,6 +105,7 @@ function invoiceData() {
     myName: $('iv-myname').value.trim(),
     address: addressLines(readGroup('iv-addr', 'addr')),
     tel: $('iv-tel').value.trim(),
+    mail: $('iv-mail').value.trim(),
     issue: $('iv-issue').value,
     due: $('iv-due').value,
     bank: bankLines(readGroup('iv-bank', 'bank')),
@@ -398,6 +399,7 @@ function showEditor(target, issue, due, title) {
   // 0.7.0 の 1 つの欄で入れた住所は「市区町村・番地」に入れておく
   writeGroup('iv-addr', 'addr', s.myAddressInfo ?? (s.myAddress ? { city: s.myAddress.replace(/\s*\n\s*/g, ' ') } : {}));
   $('iv-tel').value = s.myTel ?? '';
+  $('iv-mail').value = s.myMail ?? '';
   $('iv-issue').value = issue;
   $('iv-due').value = due;
   writeGroup('iv-bank', 'bank', s.bankInfo ?? {});
@@ -458,6 +460,7 @@ function renderInvoicePaper() {
         <div class="ip-from-name">${esc(d.myName)}</div>
         ${d.address.map((l) => `<div>${esc(l)}</div>`).join('')}
         ${d.tel ? `<div>TEL：${esc(d.tel)}</div>` : ''}
+        ${d.mail ? `<div>Mail：${esc(d.mail)}</div>` : ''}
       </div>
     </div>
     ${d.subject ? `<div class="ip-subject">件名：${esc(d.subject)}</div>` : ''}
@@ -695,7 +698,7 @@ const csvCell = (v) => {
 };
 
 // テンプレートと同じ 6 列・同じ行の位置に入れる（A 列は空き）
-// 宛名・自分の名前・住所・電話番号は、テンプレートの空き行（5〜7 行目）に置く
+// 宛名・自分の名前・住所・電話番号・メールアドレスは、テンプレートの空き（5〜8 行目の右）に置く
 function invoiceCsv(d) {
   const row = (cells = {}) => {
     const r = Array(6).fill('');
@@ -708,7 +711,7 @@ function invoiceCsv(d) {
     row({ 4: d.myName }),
     row({ 1: `${d.to} ${honorificOf(d)}`, 4: d.address.join(' ') }),
     row({ 4: d.tel ? `TEL：${d.tel}` : '' }),
-    row({ 1: L.amount }), row({ 1: yen(d.total) }), row(d.subject ? { 1: `件名：${d.subject}` } : {}), row(),
+    row({ 1: L.amount, 4: d.mail ? `Mail：${d.mail}` : '' }), row({ 1: yen(d.total) }), row(d.subject ? { 1: `件名：${d.subject}` } : {}), row(),
     row({ 1: 'No.', 2: '品名・作業内容', 3: '数量', 4: '単価', 5: '金額' }),
   ];
   const items = [...d.items];
@@ -767,6 +770,7 @@ function bindInvoice() {
     } else if (id === 'iv-myname') updateSettings({ myName: e.target.value.trim() });
     else if (e.target.dataset.addr) updateSettings({ myAddressInfo: readGroup('iv-addr', 'addr') });
     else if (id === 'iv-tel') updateSettings({ myTel: e.target.value.trim() });
+    else if (id === 'iv-mail') updateSettings({ myMail: e.target.value.trim() });
     else if (e.target.dataset.bank) updateSettings({ bankInfo: readGroup('iv-bank', 'bank') });
     else if (id === 'iv-note') saveInvoiceNote(e.target.value);
     renderInvoicePaper();

@@ -71,6 +71,7 @@ def private_words(data: dict) -> dict:
         for part in re.split(r'[\s　・]+', str(n or '')):
             put('名前', part, 3)
     put('電話', st.get('myTel'), 8)
+    put('メール', st.get('myMail'), 6)
     for v in (st.get('myAddressInfo') or {}).values():
         put('住所', v, 4)
     for v in (st.get('bankInfo') or {}).values():

@@ -1727,7 +1727,7 @@ def cmd_editor(a) -> None:
 
 
 SETTING_OPTS = {  # オプション → 設定の場所（請求書の入力欄・ファイル名の画面と同じ）
-    'my_name': ['myName'], 'activity': ['activityName'], 'tel': ['myTel'], 'note': ['note'],
+    'my_name': ['myName'], 'activity': ['activityName'], 'tel': ['myTel'], 'mail': ['myMail'], 'note': ['note'],
     'zip': ['myAddressInfo', 'zip'], 'pref': ['myAddressInfo', 'pref'], 'city': ['myAddressInfo', 'city'], 'building': ['myAddressInfo', 'building'],
     'bank': ['bankInfo', 'bank'], 'branch': ['bankInfo', 'branch'], 'type': ['bankInfo', 'type'], 'number': ['bankInfo', 'number'], 'holder': ['bankInfo', 'holder'],
     'rule_month': ['fileNameRules', 'month'], 'rule_project': ['fileNameRules', 'project'],
@@ -1764,7 +1764,7 @@ def cmd_setting(a) -> None:
         changes.append((['honorifics', c.strip()], h.strip()))
     if not changes:
         rules = {**DEFAULT_NAME_RULES, **(st.get('fileNameRules') or {})}
-        print(f'自分の名前: {st.get("myName") or ""}\n活動名: {st.get("activityName") or ""}\n電話: {st.get("myTel") or ""}')
+        print(f'自分の名前: {st.get("myName") or ""}\n活動名: {st.get("activityName") or ""}\n電話: {st.get("myTel") or ""}\nメール: {st.get("myMail") or ""}')
         print(f'住所: {" ".join(address_lines(my_address(st)))}\n振込先: {" / ".join(bank_lines(st.get("bankInfo") or {}))}')
         print(f'備考: {(st.get("note") or "").replace(chr(10), " / ")}')
         print(f'ファイル名の決まり: クライアント別 {rules["month"]} ／ 案件別 {rules["project"]}')
@@ -1874,7 +1874,7 @@ def paper_html(d: dict, title: str) -> str:
 <h1 class="ip-title">請求書</h1>
 <div class="ip-issue">発効日: {jp_date(d["issue"])}</div>
 <div class="ip-parties"><div class="ip-to">{e(d["to"])}<span>{e(d.get("honorific") or "様")}</span></div>
-<div class="ip-from"><div class="ip-from-name">{e(d["myName"])}</div>{"".join(f"<div>{e(x)}</div>" for x in d["address"])}{f"<div>TEL：{e(d['tel'])}</div>" if d.get("tel") else ""}</div></div>
+<div class="ip-from"><div class="ip-from-name">{e(d["myName"])}</div>{"".join(f"<div>{e(x)}</div>" for x in d["address"])}{f"<div>TEL：{e(d['tel'])}</div>" if d.get("tel") else ""}{f"<div>Mail：{e(d['mail'])}</div>" if d.get("mail") else ""}</div></div>
 <div class="ip-amount"><span>今回御請求額</span><b>{yen(d["total"])}</b></div>
 <table class="ip-table"><thead><tr><th>No.</th><th>品名・作業内容</th><th>数量</th><th>単価</th><th>金額</th></tr></thead>
 <tbody>{body}</tbody><tfoot><tr><td colspan="4">合計金額</td><td class="n">{yen(d["total"])}</td></tr></tfoot></table>
@@ -1904,7 +1904,7 @@ def invoice_csv(d: dict) -> str:
         return f'"{s.replace(chr(34), chr(34) * 2)}"' if re.search(r'[",\r\n]', s) else s
     out = [row_(), row_({1: '請求書'}), row_(), row_({4: '発効日:', 5: jp_date(d['issue'])}), row_({4: d['myName']}),
            row_({1: f'{d["to"]} {d.get("honorific") or "様"}', 4: ' '.join(d['address'])}),
-           row_({4: f'TEL：{d["tel"]}' if d.get('tel') else ''}), row_({1: '今回御請求額'}), row_({1: yen(d['total'])}), row_(), row_(),
+           row_({4: f'TEL：{d["tel"]}' if d.get('tel') else ''}), row_({1: '今回御請求額', 4: f'Mail：{d["mail"]}' if d.get('mail') else ''}), row_({1: yen(d['total'])}), row_(), row_(),
            row_({1: 'No.', 2: '品名・作業内容', 3: '数量', 4: '単価', 5: '金額'})]
     items = list(d['items']) + [None] * max(0, INVOICE_ROWS - len(d['items']))
     for it in items:
@@ -1996,7 +1996,7 @@ def cmd_invoice(a) -> None:
             raise Stop('この月・このクライアントの案件がありません')
         to = (st.get('addressees') or {}).get(target['client']) or target['client']
         d = {'to': to, 'honorific': (st.get('honorifics') or {}).get(target['client'], '様'), 'myName': st.get('myName') or '',
-             'address': address_lines(my_address(st)), 'tel': st.get('myTel') or '',
+             'address': address_lines(my_address(st)), 'tel': st.get('myTel') or '', 'mail': st.get('myMail') or '',
              'issue': parse_day(a.issue, '--issue') if a.issue else issue, 'due': parse_day(a.due, '--due') if a.due else due,
              'bank': bank_lines(st.get('bankInfo') or {}), 'note': cur_note.strip(),
              'items': items, 'total': sum(x['amount'] for x in items)}
