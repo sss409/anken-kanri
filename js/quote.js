@@ -4,7 +4,7 @@
 // 明細は単価設定タブのクライアントの単価から行を足せて、品名・数量・単価は自由に直せる。
 // 「受注して案件を作る」で、クライアント・種類・単価・本数を入れた案件の登録画面を開く。
 // レコード：{ id, client, to, honorific, subject, issue, validUntil, items: [{ name, qty, price, kind?, unit? }],
-//            note, status: 'draft'|'sent'|'won'|'lost', projectIds: [], createdAt, updatedAt, deletedAt? }
+//            taxMode, cut: { withhold, adjust, pct, yen }, note, status: 'draft'|'sent'|'won'|'lost', projectIds: [], createdAt, updatedAt, deletedAt? }
 
 const QUOTE_STATUS = [['draft', '下書き'], ['sent', '送った'], ['won', '受注'], ['lost', '見送り']];
 const QUOTE_STATUS_LABEL = Object.fromEntries(QUOTE_STATUS);
@@ -17,7 +17,9 @@ const liveQuotes = () => [...state.quotes.values()]
   .filter((q) => !q.deletedAt)
   .sort((a, b) => (b.issue ?? '').localeCompare(a.issue ?? '') || (b.createdAt ?? '').localeCompare(a.createdAt ?? ''));
 const quoteAmount = (it) => (Number(it.price) || 0) * (Number(it.qty) || 0);
-const quoteTotal = (q) => withTax(q.items.reduce((s, it) => s + quoteAmount(it), 0), taxModeOf(q)).total;
+const quoteTotal = (q) => billAmounts(q.items.reduce((s, it) => s + quoteAmount(it), 0), taxModeOf(q), cutOf(q.cut)).total;
+// クライアントごとの請求のしかた（請求書の画面で決めた物）を、見積書の初めの値にする
+const quoteBilling = (client) => ({ taxMode: clientTaxMode(state.settings, client), cut: cutOf(billOptionsOf(state.settings, client)) });
 const quoteTitle = (q) => `${q.subject || '見積書'}　${q.client || '（クライアント未入力）'}`;
 const quoteIsEmpty = (q) => !q.client && !q.subject && !q.note && !q.items.some((it) => it.name || it.price != null);
 
@@ -80,7 +82,7 @@ function quoteData() {
     bank: [],
     note: q?.note ?? '',
     items,
-    ...withTax(items.reduce((sum, it) => sum + it.amount, 0), taxModeOf(q)),
+    ...billAmounts(items.reduce((sum, it) => sum + it.amount, 0), taxModeOf(q), cutOf(q?.cut)),
   };
 }
 
@@ -114,7 +116,7 @@ function newQuote() {
   const today = todayStr();
   const q = {
     id: newId(), client: '', to: '', honorific: '様', subject: '', issue: today, validUntil: addDays(today, QUOTE_VALID_DAYS),
-    taxMode: taxModeOf(state.settings), items: [], note: '', status: 'draft', projectIds: [], createdAt: nowIso(), updatedAt: nowIso(),
+    ...quoteBilling(''), items: [], note: '', status: 'draft', projectIds: [], createdAt: nowIso(), updatedAt: nowIso(),
   };
   state.quotes.set(q.id, q); // 何も入れずに閉じたら捨てる（closeQuote）
   openQuote(q.id);
@@ -134,6 +136,7 @@ function openQuote(id) {
   $('qt-valid').value = q.validUntil ?? '';
   $('qt-note').value = q.note ?? '';
   setTax('qt-tax', taxModeOf(q));
+  showCut('qt', cutOf(q.cut));
   renderQuoteItems();
   renderQuotePresets();
   renderQuoteItemEditor();
@@ -312,6 +315,12 @@ function bindQuotes() {
         $('qt-to').value = patch.to;
         for (const b of $('qt-honorific').querySelectorAll('button')) b.classList.toggle('active', b.dataset.honorific === patch.honorific);
       }
+      // 消費税・調整費・源泉徴収も、まだ手で変えていなければ新しいクライアントの決め方に合わせる
+      if (stableJson({ taxMode: taxModeOf(q), cut: cutOf(q.cut) }) === stableJson(quoteBilling(q.client))) {
+        Object.assign(patch, quoteBilling(client));
+        setTax('qt-tax', patch.taxMode);
+        showCut('qt', patch.cut);
+      }
       changeQuote(patch);
       inv.client = client;
       renderQuotePresets();
@@ -320,6 +329,7 @@ function bindQuotes() {
     else if (t.id === 'qt-issue') changeQuote({ issue: t.value });
     else if (t.id === 'qt-valid') changeQuote({ validUntil: t.value });
     else if (t.id === 'qt-note') changeQuote({ note: t.value });
+    else if (t.closest('#qt-options')) changeQuote({ cut: pickedCut('qt') });
     else if (t.dataset.qk) {
       const i = Number(t.closest('[data-qi]').dataset.qi);
       const items = q.items.map((it) => ({ ...it }));
@@ -341,6 +351,13 @@ function bindQuotes() {
     if (!b) return;
     setTax('qt-tax', b.dataset.tax);
     changeQuote({ taxMode: b.dataset.tax });
+    refreshQuotePaper();
+  });
+  $('qt-adjust').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-adjust]');
+    if (!b) return;
+    setAdjust('qt', b.dataset.adjust);
+    changeQuote({ cut: pickedCut('qt') });
     refreshQuotePaper();
   });
   $('qt-items').addEventListener('click', (e) => {

@@ -3,7 +3,7 @@
 (() => {
   // 打ち込む文字に、名前・連絡先・金額が入らない欄
   const OPEN = ['#ar-start', '#ar-end', '#ar-q', '#extra-add-name', '#qt-item-add-name', '#work-kind-add-name', '#share-text',
-    '#rule-month', '#rule-project', '#f-minutes', '#iv-adjust-rate', '#f-count', '[id^="f-repeat-"]', '[data-qk="qty"]', '[data-extra-key="name"]', '[data-extra-key="qty"]',
+    '#rule-month', '#rule-project', '#f-minutes', '#iv-adjust-pct', '#qt-adjust-pct', '#f-count', '[id^="f-repeat-"]', '[data-qk="qty"]', '[data-extra-key="name"]', '[data-extra-key="qty"]',
     '[data-out-key="work"]', '[data-item-key="name"]', '[data-qdef-key="name"]'].join(',');
   const TYPED = 'textarea, input:not([type]), input:is([type="text"], [type="tel"], [type="email"], [type="url"], [type="number"], [type="search"])';
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));

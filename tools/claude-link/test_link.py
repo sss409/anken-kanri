@@ -362,22 +362,37 @@ def main():
     claude('setting', '--tax', 'none')
     app()
 
-    # 明細のまとめ・源泉徴収税額・インボイス調整費（0.66.0〜）
+    # 明細のまとめ・源泉徴収税額・インボイス調整費（0.66.0〜。0.67.0 で調整費を単価の%に。rate・yen は 0.66 で請求した分）
     root = Path(__file__).resolve().parents[2] / 'js'
-    cuts = [{}, {'withhold': True}, {'adjust': 'rate'}, {'adjust': 'rate', 'rate': 50, 'withhold': True}, {'adjust': 'yen', 'yen': 1000}, {'adjust': 'yen', 'yen': 10 ** 8}]
+    cuts = [{}, {'withhold': True}, {'adjust': 'rate'}, {'adjust': 'rate', 'rate': 50, 'withhold': True}, {'adjust': 'yen', 'yen': 1000}, {'adjust': 'yen', 'yen': 10 ** 8},
+            {'adjust': 'pct'}, {'adjust': 'pct', 'pct': 2.5, 'withhold': True}, {'adjust': 'pct', 'pct': 100}, {'adjust': 'amount', 'yen': 1000, 'withhold': True}, {'adjust': 'amount', 'yen': 10 ** 8}]
+    opts = [{}, {'taxMode': 'in'}, {'adjust': 'rate', 'rate': 30}, {'adjust': 'yen', 'yen': 500, 'rate': 30}, {'adjust': 'pct', 'pct': 2.5, 'rate': 30, 'group': False},
+            {'due': {'m': 2, 'd': 0}}, {'due': {'m': 0, 'd': 31}}, {'due': {'m': 13, 'd': 1}}, {'due': {'m': 1, 'd': 10}}]
     cases = [(n, mode, c) for n in (0, 1, 11, 12345, 74000, 999999, 1000000, 1000001, 1234567) for mode in ('none', 'add', 'in') for c in cuts]
     vids = [{'title': t, 'kind': k, 'unitPrice': u, 'count': n, 'extras': x} for t, k, u, n, x in (
         ('動画1', 'short', 4000, 1, []), ('動画2', 'short', 4000, 2, [{'name': 'サムネ', 'price': 500, 'qty': 1}]), ('動画3', 'long', 9000, 1, []),
         ('動画4', 'short', 5000, 1, [{'name': 'サムネ', 'price': 500, 'qty': 2}]), ('動画5', 'long', 9000, 1, [{'name': '特急', 'price': 800, 'qty': 1}]))]
     js = ("const fs=require('fs');const [,u,b,a]=process.argv;const m=new Function(fs.readFileSync(u,'utf8')+';'+fs.readFileSync(b,'utf8')+"
-          "';return {billAmounts,cutOf,totalLines,billItems}')();const q=JSON.parse(a);"
+          "';return {billAmounts,cutOf,totalLines,billItems,billOptionsOf,clientTaxMode,dueDateOf,dueRuleOf}')();const q=JSON.parse(a);"
           "console.log(JSON.stringify({amounts:q.cases.map(([n,t,c])=>{const d=m.billAmounts(n,t,m.cutOf(c));return [d,m.totalLines(d)]}),"
+          "opts:q.opts.map((o)=>{const s={taxMode:'add',billOptions:{A:o}};return [m.billOptionsOf(s,'A'),m.clientTaxMode(s,'A'),m.dueDateOf(s,'A','2026-12'),m.dueDateOf(s,'A','2027-01')]}),"
+          "rules:[['2026-12','2027-01-31'],['2026-12','2027-02-10'],['2026-12','2026-11-30'],['2026-12','']].map(([b,d])=>m.dueRuleOf(b,d)),"
           "items:[m.billItems(q.vids,'2026-12'),m.billItems(q.vids)]}))")
-    r = subprocess.run(['node', '-e', js, str(root / 'util.js'), str(root / 'billing.js'), json.dumps({'cases': cases, 'vids': vids})],
+    r = subprocess.run(['node', '-e', js, str(root / 'util.js'), str(root / 'billing.js'), json.dumps({'cases': cases, 'vids': vids, 'opts': opts})],
                        capture_output=True, text=True, encoding='utf-8', creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
     got = json.loads(r.stdout) if r.returncode == 0 else {}
     want = [[d, [list(x) for x in bl.total_lines(d)]] for d in (bl.bill_amounts(n, t, bl.cut_of(c)) for n, t, c in cases)]
     check('源泉徴収・調整費の計算と合計の行がアプリと同じ', got.get('amounts') == want, r.stderr[-600:])
+    sets = [{'taxMode': 'add', 'billOptions': {'A': o}} for o in opts]
+    want = [[bl.bill_options_of(s, 'A'), bl.client_tax_mode(s, 'A'), bl.due_date_of(s, 'A', '2026-12'), bl.due_date_of(s, 'A', '2027-01')] for s in sets]
+    check('クライアントごとの設定・お支払期限の読み方がアプリと同じ', got.get('opts') == want, f'{got.get("opts")} / {want}')
+    check('お支払期限の決め方を日付から読む', got.get('rules') == [{'m': 1, 'd': 0}, {'m': 2, 'd': 10}, None, None], got.get('rules'))
+    check('前の「消費税の30%」は「単価の3%」に読み替える', want[2][0]['adjust'] == 'pct' and want[2][0]['pct'] == 3 and want[3][0]['adjust'] == 'amount', want[2])
+    lines = lambda mode, c: bl.total_lines(bl.bill_amounts(26500, mode, bl.cut_of(c)))
+    check('調整費は税抜の単価にかけ、その後に消費税を足す', lines('add', {'adjust': 'pct', 'pct': 3, 'withhold': True}) == [
+        ('小計', 26500), ('インボイス調整費（3%）', -795), ('調整後の小計', 25705), ('消費税（10%）', 2570), ('合計金額', 28275), ('源泉徴収税額', -2624), ('差引ご請求額', 25651)],
+        lines('add', {'adjust': 'pct', 'pct': 3, 'withhold': True}))
+    check('0.66 で請求した分は前の計算のまま', lines('add', {'adjust': 'rate', 'rate': 30, 'withhold': True})[-1] == ('差引ご請求額', 25650), lines('add', {'adjust': 'rate', 'rate': 30, 'withhold': True}))
     import anken as ak
     grouped = ak.invoice_items(vids, '2026-12')
     check('明細がアプリと同じ', got.get('items') == [grouped, ak.invoice_items(vids)], f'{got.get("items")} / {grouped}')
@@ -385,22 +400,25 @@ def main():
         ('12月分動画制作費 shorts', 3, 12000), ('12月分動画制作費 横動画', 2, 18000), ('動画4（ショート）', 1, 5000), ('サムネ', 3, 1500), ('特急（動画5）', 1, 800)]
         and sum(x['amount'] for x in grouped) == sum(x['amount'] for x in ak.invoice_items(vids)), grouped)
     check('源泉徴収は国税庁の例と同じ', [bl.withholding_of(n) for n in (100000, 110000, 1000000, 1500000)] == [10210, 11231, 102100, 204200])
-    os.environ['FAKE_APP_VERSION'] = '0.65.0'; app(); del os.environ['FAKE_APP_VERSION']
+    os.environ['FAKE_APP_VERSION'] = '0.66.0'; app(); del os.environ['FAKE_APP_VERSION']
     rc, out = claude('setting', '--withhold', 'サンプル客A=on')
-    check('アプリが 0.66.0 より前なら源泉徴収を書かない', rc == 1 and '0.66.0' in out, out)
+    check('アプリが 0.67.0 より前なら請求のしかたを書かない', rc == 1 and '0.67.0' in out, out)
     app()
     for bad in ('サンプル客A=あ', 'サンプル客A=120%'):
         rc, out = claude('setting', '--adjust', bad)
         check(f'変な調整費（{bad}）は止める', rc == 1 and '--adjust' in out, out)
-    claude('setting', '--tax', 'add', '--withhold', 'サンプル客A=on', '--adjust', 'サンプル客A=30%')
+    rc, out = claude('setting', '--due', 'サンプル客A=あさって')
+    check('変なお支払期限の決め方は止める', rc == 1 and '--due' in out, out)
+    claude('setting', '--tax', 'サンプル客A=add', '--withhold', 'サンプル客A=on', '--adjust', 'サンプル客A=3%', '--due', 'サンプル客A=翌々月10日')
     app()
     o = (appdata()['settings'].get('billOptions') or {}).get('サンプル客A')
-    check('請求のしかたの設定が入る', o and o['withhold'] and o['adjust'] == 'rate' and o['rate'] == 30 and o['group'], o)
+    check('請求のしかたの設定が入る', o and o['withhold'] and o['adjust'] == 'pct' and o['pct'] == 3 and o['group'] and o['taxMode'] == 'add'
+          and o['due'] == {'m': 2, 'd': 10} and appdata()['settings'].get('taxMode') == 'none', o)
     cutdir = tmp / 'cut'
     rc, out = claude('invoice', '2026-11', 'サンプル客A', '--no', '1', '--csv', '--html', '--no-mark', '--out', str(cutdir))
     made = next(cutdir.glob('*.csv')).read_text(encoding='utf-8-sig') if rc == 0 else ''
-    check('請求書に調整費・源泉徴収・差引が載る', all(x in made for x in ('インボイス調整費（消費税の30%）', '源泉徴収税額', '差引ご請求額')), out + made)
-    claude('setting', '--tax', 'none', '--withhold', 'サンプル客A=off', '--adjust', 'サンプル客A=なし')
+    check('請求書に調整費・源泉徴収・差引が載る', all(x in made for x in ('インボイス調整費（3%）', '調整後の小計', '源泉徴収税額', '差引ご請求額', '2027年01月10日')), out + made)
+    claude('setting', '--tax', 'サンプル客A=none', '--withhold', 'サンプル客A=off', '--adjust', 'サンプル客A=なし', '--due', 'サンプル客A=翌月末')
     app()
 
     # 請求書（CSV・HTML）→ 発行済み・控え
@@ -413,12 +431,12 @@ def main():
     app()
     r = next(r for r in appdata()['invoices'] if r['key'] == '2026-11|サンプル客A')
     before = claude('billing', '2026-11')[1]
-    claude('setting', '--tax', 'add', '--withhold', 'サンプル客A=on')
+    claude('setting', '--tax', 'サンプル客A=add', '--withhold', 'サンプル客A=on')
     app()
     r2 = next(r for r in appdata()['invoices'] if r['key'] == '2026-11|サンプル客A')
     b2 = next(b for b in bl.bills_of(appdata()['projects'], appdata()['invoices'], '2026-11', 'サンプル客A') if b['key'] == r2['key'])
     check('発行した後に消費税の設定を変えても、発行した分は変わらない', bl.bill_tax_mode(b2, appdata()['settings']) == 'none' and not bl.has_cut(bl.bill_cut(b2, appdata()['settings'])) and r2['snapshot'] == r['snapshot'], before)
-    claude('setting', '--tax', 'none', '--withhold', 'サンプル客A=off')
+    claude('setting', '--tax', 'サンプル客A=none', '--withhold', 'サンプル客A=off')
     app()
     check('請求書を作ると発行済み・控えが残る', r['invoicedAt'] == '2026-11-30' and r['snapshot']['fileName'].startswith('202611'), r)
     rc, out = claude('invoice', '2026-11', 'サンプル客A', '--no', '1', '--csv', '--out', str(tmp / 'again'))

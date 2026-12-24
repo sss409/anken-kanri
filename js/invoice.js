@@ -89,7 +89,7 @@ function invoiceData() {
     bank: bankLines(readGroup('iv-bank', 'bank')),
     note: $('iv-note').value.trim(),
     items,
-    ...billAmounts(items.reduce((s, it) => s + it.amount, 0), pickedTax('iv-tax'), pickedBillOptions()),
+    ...billAmounts(items.reduce((s, it) => s + it.amount, 0), pickedTax('iv-tax'), pickedCut('iv')),
   };
 }
 
@@ -100,7 +100,7 @@ const currentData = () => (inv.mode === 'quote' ? quoteData() : inv.snapshot?.da
 const honorificOf = (d) => d.honorific ?? '様';
 const currentHonorific = () => $('iv-honorific').querySelector('.active')?.dataset.honorific ?? '様';
 
-// 消費税の選択（請求書は設定に、見積書はその見積書に残す）
+// 消費税の選択（請求書はクライアントごとの設定に、見積書はその見積書に残す）
 const pickedTax = (id) => taxModeOf({ taxMode: $(id).querySelector('.active')?.dataset.tax });
 
 function setTax(id, mode) {
@@ -110,33 +110,42 @@ function setTax(id, mode) {
   }
 }
 
-// 源泉徴収税額・インボイス調整費・明細のまとめ方（クライアントごとに覚える）
-const pickedAdjust = () => $('iv-adjust').querySelector('.active')?.dataset.adjust ?? 'none';
-const pickedBillOptions = () => cutOf({
-  withhold: $('iv-withhold').checked, adjust: pickedAdjust(), rate: $('iv-adjust-rate').value, yen: $('iv-adjust-yen').value,
+// 源泉徴収税額・インボイス調整費（請求書は iv-、見積書は qt- の欄。中身は同じ）
+const pickedAdjust = (pre) => $(`${pre}-adjust`).querySelector('.active')?.dataset.adjust ?? 'none';
+const pickedCut = (pre) => cutOf({
+  withhold: $(`${pre}-withhold`).checked, adjust: pickedAdjust(pre), pct: $(`${pre}-adjust-pct`).value, yen: $(`${pre}-adjust-yen`).value,
 });
 
-function setAdjust(mode) {
-  for (const b of $('iv-adjust').querySelectorAll('button')) {
+function setAdjust(pre, mode) {
+  for (const b of $(`${pre}-adjust`).querySelectorAll('button')) {
     b.classList.toggle('active', b.dataset.adjust === mode);
     b.setAttribute('aria-pressed', String(b.dataset.adjust === mode));
   }
-  $('iv-adjust-rate-row').hidden = mode !== 'rate';
-  $('iv-adjust-yen-row').hidden = mode !== 'yen';
+  $(`${pre}-adjust-pct-row`).hidden = mode !== 'pct';
+  $(`${pre}-adjust-yen-row`).hidden = mode !== 'amount';
 }
 
-function showBillOptions(o) {
+function showCut(pre, cut) {
+  $(`${pre}-withhold`).checked = cut.withhold;
+  $(`${pre}-adjust-pct`).value = cut.pct;
+  $(`${pre}-adjust-yen`).value = cut.yen || '';
+  setAdjust(pre, cut.adjust);
+}
+
+function showBillOptions() {
+  const o = billOptionsOf(state.settings, inv.client);
+  $('iv-options-client').textContent = inv.client;
   $('iv-group-row').hidden = inv.mode !== 'month';
   $('iv-group').checked = o.group;
-  $('iv-withhold').checked = o.withhold;
-  $('iv-adjust-rate').value = o.rate;
-  $('iv-adjust-yen').value = o.yen || '';
-  setAdjust(o.adjust);
+  setTax('iv-tax', clientTaxMode(state.settings, inv.client));
+  showCut('iv', o);
 }
 
-function saveBillOptions() {
-  const o = { group: $('iv-group').checked, ...pickedBillOptions() };
-  updateSettings({ billOptions: { ...(state.settings?.billOptions ?? {}), [inv.client]: o } });
+// 請求のしかたを、このクライアントの分として覚える（次の月の請求書・見積書も同じになる）
+function saveBillOptions(patch = {}) {
+  const all = state.settings?.billOptions ?? {};
+  const o = { ...all[inv.client], group: $('iv-group').checked, taxMode: pickedTax('iv-tax'), ...pickedCut('iv'), ...patch };
+  updateSettings({ billOptions: { ...all, [inv.client]: o } });
   renderAll(); // 請求タブの、まだ請求していない分の額も変わる
 }
 
@@ -386,16 +395,16 @@ function saveInvoiceNote(value) {
 
 // ---------- 画面 ----------
 
-// クライアント別：発行済みなら控えを開く。まだなら作る（発効日は請求月の末日、お支払期限は翌月の末日）
+// クライアント別：発行済みなら控えを開く。まだなら作る（発効日は請求月の末日、お支払期限はクライアントごとの決め方で、初めは翌月の末日）
 function openInvoice(key, { remake = false } = {}) {
   const { month, client, no } = parseBillKey(key);
   const target = { mode: 'month', key, month, client, projectId: null };
   const snap = remake ? null : monthSnapshot(key);
   if (snap) { showSnapshot(target, snap); return; }
-  showEditor(target, monthEnd(month), monthEnd(shiftMonth(month, 1)), `${monthLabel(month)}分${no > 1 ? `（追加 ${no}枚目）` : ''}　${client}`);
+  showEditor(target, monthEnd(month), month, `${monthLabel(month)}分${no > 1 ? `（追加 ${no}枚目）` : ''}　${client}`);
 }
 
-// 案件別（単発）：発行済みなら控えを開く。まだなら作る（発効日は今日、お支払期限は翌月の末日）
+// 案件別（単発）：発行済みなら控えを開く。まだなら作る（発効日は今日、お支払期限はクライアントごとの決め方で、初めは翌月の末日）
 function openProjectInvoice(id, { remake = false } = {}) {
   const p = byId(id);
   if (!p) return;
@@ -403,14 +412,15 @@ function openProjectInvoice(id, { remake = false } = {}) {
   const snap = remake ? null : projectSnapshot(p);
   if (snap) { showSnapshot(target, snap); return; }
   const today = todayStr();
-  showEditor(target, today, monthEnd(shiftMonth(monthOf(today), 1)), `案件「${projectLabel(p)}」　${p.client}`);
+  showEditor(target, today, monthOf(today), `案件「${projectLabel(p)}」　${p.client}`);
 }
 
-function showEditor(target, issue, due, title) {
-  Object.assign(inv, target, { snapshot: null });
+// dueBase はお支払期限を数える元の月
+function showEditor(target, issue, dueBase, title) {
+  Object.assign(inv, target, { snapshot: null, dueBase });
   inv.picked = inv.mode === 'month' ? defaultPicked() : null;
   renderInvoicePick();
-  showBillOptions(billOptionsOf(state.settings, inv.client));
+  showBillOptions();
   const s = state.settings ?? {};
   $('iv-to').value = s.addressees?.[inv.client] ?? inv.client;
   setHonorific(s.honorifics?.[inv.client] ?? '様');
@@ -420,8 +430,7 @@ function showEditor(target, issue, due, title) {
   $('iv-tel').value = s.myTel ?? '';
   $('iv-mail').value = s.myMail ?? '';
   $('iv-issue').value = issue;
-  $('iv-due').value = due;
-  setTax('iv-tax', taxModeOf(s));
+  $('iv-due').value = dueDateOf(s, inv.client, dueBase);
   writeGroup('iv-bank', 'bank', s.bankInfo ?? {});
   // 備考は請求書ごと（0.22.0）。前の版の「全部の請求書で共通の備考」は使わない
   $('iv-note').value = invoiceNoteOf(inv) ?? '';
@@ -441,7 +450,7 @@ function showSnapshot(target, snap) {
   const changed = [now, invoiceItems(false)].every((items) => JSON.stringify(items) !== JSON.stringify(snap.data.items));
   $('iv-v-changed').hidden = !changed;
   $('iv-v-changed').textContent = changed
-    ? `発行したあとに案件の内容が変わっています（いまの内容だと ${yen(billAmounts(now.reduce((s, it) => s + it.amount, 0), taxModeOf(state.settings), billOptionsOf(state.settings, inv.client)).total)}）。直した請求書を出すときは「作り直す」から。`
+    ? `発行したあとに案件の内容が変わっています（いまの内容だと ${yen(billAmounts(now.reduce((s, it) => s + it.amount, 0), clientTaxMode(state.settings, inv.client), billOptionsOf(state.settings, inv.client)).total)}）。直した請求書を出すときは「作り直す」から。`
     : '';
   openView(snap.title);
 }
@@ -491,7 +500,7 @@ function renderInvoicePaper() {
       <tbody>${rows.map((r) => (r
         ? `<tr><td class="c">${r.no}</td><td>${esc(r.name)}</td><td class="n">${r.qty}${r.unit ? `<small>${esc(r.unit)}</small>` : ''}</td><td class="n">${yen(r.price)}</td><td class="n">${yen(r.amount)}</td></tr>`
         : '<tr><td></td><td></td><td></td><td></td><td></td></tr>')).join('')}</tbody>
-      <tfoot>${totalLines(d).map(([label, n]) => `<tr${label === (d.cut ? NET_LABEL : '合計金額') ? '' : ' class="ip-tax"'}><td colspan="4">${label}</td><td class="n">${n < 0 ? `-${yen(-n)}` : yen(n)}</td></tr>`).join('')}</tfoot>
+      <tfoot>${totalLines(d, L.net).map(([label, n]) => `<tr${label === finalLabel(d, L.net) ? '' : ' class="ip-tax"'}><td colspan="4">${label}</td><td class="n">${n < 0 ? `-${yen(-n)}` : yen(n)}</td></tr>`).join('')}</tfoot>
     </table>
     ${L.bank ? `<div class="ip-block"><h3>お振込先</h3><p>${d.bank.map(esc).join('<br>')}</p></div>` : ''}
     <div class="ip-due">${L.due}: ${jpDate(d.due)}</div>
@@ -502,8 +511,8 @@ function renderInvoicePaper() {
 // 用紙の見出し（見積書は振込先を出さない）
 function paperLabels() {
   return inv.mode === 'quote'
-    ? { title: '見積書', issue: '見積日', amount: '御見積金額', due: '有効期限', bank: false }
-    : { title: '請求書', issue: '発効日', amount: '今回御請求額', due: 'お支払期限', bank: true };
+    ? { title: '見積書', issue: '見積日', amount: '御見積金額', due: '有効期限', bank: false, net: '差引お見積額' }
+    : { title: '請求書', issue: '発効日', amount: '今回御請求額', due: 'お支払期限', bank: true, net: NET_LABEL };
 }
 
 // 画面の請求書も PDF と同じ A4 のページに分けて並べる（0.28.1）。#invoice-paper は分ける前の元（見せない）
@@ -738,7 +747,7 @@ function invoiceCsv(d) {
   const items = [...d.items];
   while (items.length < INVOICE_ROWS) items.push(null);
   for (const it of items) out.push(it ? row({ 1: it.no, 2: it.name, 3: it.qty, 4: it.price, 5: it.amount }) : row());
-  out.push(...totalLines(d).map(([label, n]) => row({ 1: label, 5: n })), row());
+  out.push(...totalLines(d, L.net).map(([label, n]) => row({ 1: label, 5: n })), row());
   if (L.bank) {
     out.push(row({ 1: 'お振込先' }));
     // テンプレートの振込先は 2 行（36・37 行目）
@@ -786,16 +795,20 @@ function bindInvoice() {
     const b = e.target.closest('[data-tax]');
     if (!b) return;
     setTax('iv-tax', b.dataset.tax);
-    updateSettings({ taxMode: b.dataset.tax });
+    saveBillOptions();
     renderInvoicePaper();
-    renderAll(); // 請求タブの、まだ請求していない分の額も変わる
   });
   $('iv-adjust').addEventListener('click', (e) => {
     const b = e.target.closest('[data-adjust]');
     if (!b) return;
-    setAdjust(b.dataset.adjust);
+    setAdjust('iv', b.dataset.adjust);
     saveBillOptions();
     renderInvoicePaper();
+  });
+  // お支払期限は「何か月後の何日」の形で覚える
+  $('iv-due').addEventListener('change', (e) => {
+    const due = dueRuleOf(inv.dueBase, e.target.value);
+    if (due) saveBillOptions({ due });
   });
   $('iv-form').addEventListener('input', (e) => {
     const id = e.target.id;

@@ -1736,32 +1736,59 @@ SETTING_OPTS = {  # オプション → 設定の場所（請求書の入力欄�
 DEFAULT_NAME_RULES = {'month': '{請求月}月分請求書_{自分の名前}_{宛名}', 'project': '請求書_{動画名}_{自分の名前}_{宛名}'}
 
 
+def due_rule(val: str) -> dict:
+    """「翌月末」「翌々月10日」「3か月後末」を、お支払期限の決め方 { m: 何か月後, d: 日（0 は末日） } にする"""
+    hit = re.fullmatch(r'(当月|翌月|翌々月|(\d{1,2})か月後)(?:末|(\d{1,2})日)', val)
+    m = int(hit[2]) if hit and hit[2] else {'当月': 0, '翌月': 1, '翌々月': 2}.get(hit[1]) if hit else None
+    d = int(hit[3]) if hit and hit[3] else 0
+    if m is None or m > 12 or d > 31 or (hit[3] and d < 1):
+        raise Stop('--due は「クライアント=翌月末」「クライアント=翌々月10日」「クライアント=3か月後末」')
+    return {'m': m, 'd': d}
+
+
+def bill_option_value(opt: str, val: str) -> dict:
+    """--group・--withhold・--adjust・--tax・--due の「=」の右を、設定の値にする"""
+    if opt == 'due':
+        return {'due': due_rule(val)}
+    if opt == 'tax':
+        if val not in bl.TAX_MODES:
+            raise Stop('--tax は none・add・in（クライアントごとは「クライアント=add」）')
+        return {'taxMode': val}
+    if opt != 'adjust':
+        if val not in ('on', 'off'):
+            raise Stop(f'--{opt} は「クライアント=on」か「クライアント=off」')
+        return {opt: val == 'on'}
+    if val == 'なし':
+        return {'adjust': 'none'}
+    hit = re.fullmatch(r'(\d+(?:\.\d)?)%|(\d+)', val)
+    if not hit or (hit[1] and float(hit[1]) > 100):
+        raise Stop('--adjust は「クライアント=3%」（単価の%）「クライアント=1000」（円）「クライアント=なし」')
+    return {'adjust': 'pct', 'pct': float(hit[1])} if hit[1] else {'adjust': 'amount', 'yen': int(hit[2])}
+
+
 def bill_option_changes(a, m: dict, st: dict) -> list[tuple]:
-    """クライアントごとの請求のしかた（--group・--withhold・--adjust）を、設定の変更の形にする"""
+    """クライアントごとの請求のしかたを、設定の変更の形にする（指定していない物は今のまま）"""
     made = {}
-    for opt in ('group', 'withhold', 'adjust'):
+    for opt in ('group', 'withhold', 'adjust', 'tax', 'due'):
         for spec in getattr(a, opt) or []:
-            c, _, val = (x.strip() for x in spec.partition('='))
-            o = made.setdefault(c, bl.bill_options_of(st, c))
-            if opt != 'adjust':
-                if not c or val not in ('on', 'off'):
-                    raise Stop(f'--{opt} は「クライアント=on」か「クライアント=off」')
-                o[opt] = val == 'on'
+            if opt == 'tax' and '=' not in spec:   # 共通の設定（cmd_setting が書く）
                 continue
-            hit = re.fullmatch(r'(\d+)(%?)', val)
-            if not c or not (hit or val == 'なし') or (hit and hit[2] and int(hit[1]) > 100):
-                raise Stop('--adjust は「クライアント=30%」（消費税の割合）「クライアント=1000」（円）「クライアント=なし」')
-            o['adjust'] = 'none' if not hit else 'rate' if hit[2] else 'yen'
-            if hit:
-                o[o['adjust']] = int(hit[1])
+            c, _, val = (x.strip() for x in spec.partition('='))
+            if not c:
+                raise Stop(f'--{opt} は「クライアント=値」の形で')
+            old = (st.get('billOptions') or {}).get(c) or {}
+            made.setdefault(c, {**old, **bl.bill_options_of(st, c)}).update(bill_option_value(opt, val))
     if made and app_version(m) < CUT_APP:
-        raise Stop(f'源泉徴収などの設定はアプリ v{".".join(map(str, CUT_APP))} 以降が取り込みます。写しは v{m.get("appVersion") or "?"} が書いたもの')
+        raise Stop(f'クライアントごとの請求のしかたはアプリ v{".".join(map(str, CUT_APP))} 以降が取り込みます。写しは v{m.get("appVersion") or "?"} が書いたもの')
     return [(['billOptions', c], o) for c, o in made.items()]
 
 
-def bill_option_text(o: dict) -> str:
-    adjust = {'none': 'なし', 'rate': f'消費税の{o["rate"]}%', 'yen': yen(o['yen'])}[o['adjust']]
-    return f'同じ単価を1行に {"する" if o["group"] else "しない"} ／ 源泉徴収 {"引く" if o["withhold"] else "なし"} ／ インボイス調整費 {adjust}'
+def bill_option_text(st: dict, c: str) -> str:
+    o = bl.bill_options_of(st, c)
+    adjust = {'none': 'なし', 'pct': f'単価の{o["pct"]:g}%', 'amount': yen(o['yen'])}[o['adjust']]
+    due = ((st.get('billOptions') or {}).get(c) or {}).get('due') or {'m': 1, 'd': 0}
+    return (f'同じ単価を1行に {"する" if o["group"] else "しない"} ／ インボイス調整費 {adjust} ／ 消費税 {bl.TAX_MODES[bl.client_tax_mode(st, c)]}'
+            f' ／ 源泉徴収 {"引く" if o["withhold"] else "なし"} ／ お支払期限 {due["m"]}か月後の{str(due["d"]) + "日" if due["d"] else "末日"}')
 
 
 def cmd_setting(a) -> None:
@@ -1781,10 +1808,10 @@ def cmd_setting(a) -> None:
             changes.append((['fileNameRules'], {**DEFAULT_NAME_RULES, **(st.get('fileNameRules') or {}), path[1]: val}))
             continue
         changes.append((path, val))
-    if a.tax is not None:
+    for tax in [x for x in a.tax or [] if '=' not in x]:
         if app_version(m) < TAX_APP:
             raise Stop(f'消費税の設定はアプリ v{".".join(map(str, TAX_APP))} 以降が取り込みます。写しは v{m.get("appVersion") or "?"} が書いたもの')
-        changes.append((['taxMode'], a.tax))
+        changes.append((['taxMode'], bill_option_value('tax', tax)['taxMode']))
     changes += bill_option_changes(a, m, st)
     if a.rule_reset:
         changes.append((['fileNameRules'], dict(DEFAULT_NAME_RULES)))
@@ -1800,13 +1827,13 @@ def cmd_setting(a) -> None:
         rules = {**DEFAULT_NAME_RULES, **(st.get('fileNameRules') or {})}
         print(f'自分の名前: {st.get("myName") or ""}\n活動名: {st.get("activityName") or ""}\n電話: {st.get("myTel") or ""}\nメール: {st.get("myMail") or ""}')
         print(f'住所: {" ".join(address_lines(my_address(st)))}\n振込先: {" / ".join(bank_lines(st.get("bankInfo") or {}))}')
-        print(f'消費税: {bl.TAX_MODES[bl.tax_mode_of(st)]}')
+        print(f'消費税（クライアントごとに決めていない時）: {bl.TAX_MODES[bl.tax_mode_of(st)]}')
         print(f'備考: {(st.get("note") or "").replace(chr(10), " / ")}')
         print(f'ファイル名の決まり: クライアント別 {rules["month"]} ／ 案件別 {rules["project"]}')
         for c, to in (st.get('addressees') or {}).items():
             print(f'宛名 {c}: {to} {(st.get("honorifics") or {}).get(c, "様")}')
         for c in st.get('billOptions') or {}:
-            print(f'請求のしかた {c}: {bill_option_text(bl.bill_options_of(st, c))}')
+            print(f'請求のしかた {c}: {bill_option_text(st, c)}')
         return
     need_app(m, '請求書の設定の変更')
     save_and_say([settings_patch(v, changes, a.note_text or '')], m, ib, '請求書の設定・ファイル名の決まり')
@@ -1916,7 +1943,7 @@ def paper_html(d: dict, title: str) -> str:
     body = ''.join(
         f'<tr><td class="c">{r["no"]}</td><td>{e(str(r["name"]))}</td><td class="n">{fmt_num(r["qty"])}</td><td class="n">{yen(r["price"] or 0)}</td><td class="n">{yen(r["amount"])}</td></tr>'
         if r else '<tr><td></td><td></td><td></td><td></td><td></td></tr>' for r in rows)
-    foot = ''.join(f'<tr{"" if k == (bl.NET_LABEL if d.get("cut") else "合計金額") else " class=ip-tax"}><td colspan="4">{k}</td><td class="n">{"-" + yen(-n) if n < 0 else yen(n)}</td></tr>' for k, n in bl.total_lines(d))
+    foot = ''.join(f'<tr{"" if k == bl.final_label(d) else " class=ip-tax"}><td colspan="4">{k}</td><td class="n">{"-" + yen(-n) if n < 0 else yen(n)}</td></tr>' for k, n in bl.total_lines(d))
     return f'''<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>{e(title)}</title><style>{PAPER_CSS}</style></head><body>
 <div class="invoice-paper">
 <h1 class="ip-title">請求書</h1>
@@ -1997,7 +2024,7 @@ def cmd_invoice(a) -> None:
         ps = [p]
         snap = p.get('invoiceSnapshot') if p.get('invoicedAt') else None
         cur_note = p.get('invoiceNote') or ''
-        issue, due = today(), month_end(shift_month(today()[:7], 1))
+        issue, due = today(), bl.due_date_of(st, p['client'], today()[:7])
         title = f'案件「{project_label(p)}」　{p["client"]}'
     else:
         if not (a.month and a.client):
@@ -2017,7 +2044,7 @@ def cmd_invoice(a) -> None:
         rec = v['invoices'].get(slip['key']) or {}
         snap = rec.get('snapshot') if rec.get('invoicedAt') else None
         cur_note = rec.get('note') or ''
-        issue, due = month_end(ym), month_end(shift_month(ym, 1))
+        issue, due = month_end(ym), bl.due_date_of(st, client, ym)
         extra_no = f'（追加 {slip["no"]}枚目）' if slip['no'] > 1 else ''
         title = f'{month_label(ym)}分{extra_no}　{client}'
     # 備考は請求書ごと（アプリ 0.22.0）。--remark で変えると、この請求書に残す（下書きでも）
@@ -2030,7 +2057,7 @@ def cmd_invoice(a) -> None:
             note_patch = make_update(m, ib, ps[0]['id'], {'invoiceNote': cur_note}, a.note or '')
         else:
             note_patch = invoice_patch(v, target['key'], {'note': cur_note}, a.note or '')
-    options = bl.bill_options_of(st, target['client'])
+    options, tax_mode = bl.bill_options_of(st, target['client']), bl.client_tax_mode(st, target['client'])
     group_month = target['month'] if target['mode'] == 'month' else None
     out_dir = Path(a.out) if a.out else Path.home() / 'Downloads'
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -2039,7 +2066,7 @@ def cmd_invoice(a) -> None:
         # 明細のまとめ方だけの違い（0.65 までの控えは 1 案件 1 行）は、変わったうちに入れない
         now_items = invoice_items(ps)
         if snap['data']['items'] not in (now_items, invoice_items(ps, group_month)):
-            print(f'⚠ 発行した後に案件の内容が変わっています（いまの内容だと {yen(bl.bill_amounts(sum(x["amount"] for x in now_items), bl.tax_mode_of(st), options)["total"])}）。直した請求書は --remake で')
+            print(f'⚠ 発行した後に案件の内容が変わっています（いまの内容だと {yen(bl.bill_amounts(sum(x["amount"] for x in now_items), tax_mode, options)["total"])}）。直した請求書は --remake で')
         print(f'発行済みの控え（{local_time(snap.get("savedAt", ""))} 保存）を出します')
     else:
         items = invoice_items(ps, group_month if options['group'] else None)
@@ -2050,7 +2077,7 @@ def cmd_invoice(a) -> None:
              'address': address_lines(my_address(st)), 'tel': st.get('myTel') or '', 'mail': st.get('myMail') or '',
              'issue': parse_day(a.issue, '--issue') if a.issue else issue, 'due': parse_day(a.due, '--due') if a.due else due,
              'bank': bank_lines(st.get('bankInfo') or {}), 'note': cur_note.strip(),
-             'items': items, **bl.bill_amounts(sum(x['amount'] for x in items), bl.tax_mode_of(st), options)}
+             'items': items, **bl.bill_amounts(sum(x['amount'] for x in items), tax_mode, options)}
         ym = target['month']
         values = {'クライアント': target['client'], '宛名': f'{d["to"]}{d["honorific"]}', '自分の名前': d['myName'] or '自分の名前',
                   '活動名': st.get('activityName') or '',
@@ -2218,7 +2245,7 @@ def job_key(job: Path) -> str:
 WORK_APP = (0, 23, 0)
 NOTE_APP = (0, 22, 0)  # 請求書ごとの備考
 TAX_APP = (0, 65, 0)  # 消費税の設定
-CUT_APP = (0, 66, 0)  # 明細のまとめ方・源泉徴収税額・インボイス調整費
+CUT_APP = (0, 67, 0)  # クライアントごとの請求のしかた（調整費は 0.67.0 から単価の%）
 SLIP_APP = (0, 37, 0)  # 請求の決め方・請求書ごとの中身（追加の請求書）
 DEFAULT_WORK_KINDS = ['編集・演出', '確認・チェック', '連絡・返事', '事務・請求']
 
@@ -3009,11 +3036,12 @@ def main() -> int:
     s = sub.add_parser('setting', help='請求書の設定（自分の名前・住所・振込先・備考・宛名）とファイル名の決まり')
     for o in SETTING_OPTS:
         s.add_argument(f'--{o.replace("_", "-")}', dest=o)
-    s.add_argument('--tax', choices=list(bl.TAX_MODES), help='消費税：none=なし・add=10%%を足す・in=込み（内税）')
+    s.add_argument('--tax', action='append', help='消費税：クライアント=none（なし）|add（10%%を足す）|in（込み（内税））。クライアントを書かなければ、決めていない所の共通')
+    s.add_argument('--due', action='append', help='お支払期限の決め方：クライアント=翌月末|翌々月10日|3か月後末')
     s.add_argument('--rule-reset', action='store_true'); s.add_argument('--addressee', action='append', help='クライアント=宛名')
     s.add_argument('--group', action='append', help='クライアント=on|off（同じ単価の動画を 1 行にまとめる）')
     s.add_argument('--withhold', action='append', help='クライアント=on|off（源泉徴収税額を引く）')
-    s.add_argument('--adjust', action='append', help='インボイス調整費：クライアント=30%%（消費税の割合）|1000（円）|なし')
+    s.add_argument('--adjust', action='append', help='インボイス調整費：クライアント=3%%（単価の%%。消費税を足す前に引く）|1000（円）|なし')
     s.add_argument('--honorific', action='append', help='クライアント=様|御中'); s.add_argument('--why', dest='note_text', help='受け箱に残す理由')
     s = sub.add_parser('invoice', help='請求書の PDF・CSV を作り「発行済」にする（発行済みなら控えを出す）')
     s.add_argument('month', nargs='?'); s.add_argument('client', nargs='?'); s.add_argument('--project')

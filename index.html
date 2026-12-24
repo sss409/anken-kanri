@@ -679,34 +679,35 @@
             <input id="iv-due" type="date">
           </label>
         </div>
-        <div class="field">
-          <label>消費税 <small>（まだ請求していない分の全部に使います）</small></label>
-          <div class="segmented tax-seg" id="iv-tax">
-            <button type="button" data-tax="none">なし</button>
-            <button type="button" data-tax="add">10%を足す</button>
-            <button type="button" data-tax="in">込み（内税）</button>
-          </div>
-        </div>
+        <p class="iv-hint">お支払期限は「翌月の末日」のような決め方で覚え、次の月も同じにします</p>
         <fieldset class="iv-group" id="iv-options">
-          <legend>このクライアントの請求のしかた <small>（次からも同じ）</small></legend>
+          <legend>「<span id="iv-options-client"></span>」の請求のしかた <small>（次の月も同じ）</small></legend>
           <label class="iv-check" id="iv-group-row"><input type="checkbox" id="iv-group">
             <span>同じ単価の動画を1行にまとめる<small>例：12月分動画制作費 shorts ／ 数量 14</small></span></label>
-          <label class="iv-check"><input type="checkbox" id="iv-withhold">
-            <span>源泉徴収税額を引く<small>法人あて。税抜の10.21%（100万円を超えた分は20.42%）</small></span></label>
           <div class="field">
-            <label>インボイス調整費 <small>（取引先と決めた分を引く）</small></label>
+            <label>インボイス調整費 <small>（消費税を足す前に引く）</small></label>
             <div class="segmented tax-seg" id="iv-adjust">
               <button type="button" data-adjust="none">なし</button>
-              <button type="button" data-adjust="rate">消費税の割合</button>
-              <button type="button" data-adjust="yen">金額</button>
+              <button type="button" data-adjust="pct">単価の％</button>
+              <button type="button" data-adjust="amount">金額</button>
             </div>
           </div>
-          <label id="iv-adjust-rate-row" hidden>消費税の何%を引くか
-            <input id="iv-adjust-rate" type="number" min="0" max="100" step="1" inputmode="numeric">
+          <label id="iv-adjust-pct-row" hidden>単価の何％を引くか
+            <input id="iv-adjust-pct" type="number" min="0" max="100" step="0.1" inputmode="decimal">
           </label>
           <label id="iv-adjust-yen-row" hidden>引く金額（円）
             <input id="iv-adjust-yen" type="number" min="0" step="1" inputmode="numeric" placeholder="例：1000">
           </label>
+          <div class="field">
+            <label>消費税</label>
+            <div class="segmented tax-seg" id="iv-tax">
+              <button type="button" data-tax="none">なし</button>
+              <button type="button" data-tax="add">10%を足す</button>
+              <button type="button" data-tax="in">込み（内税）</button>
+            </div>
+          </div>
+          <label class="iv-check"><input type="checkbox" id="iv-withhold">
+            <span>源泉徴収税額を引く<small>法人あて。税抜の10.21%（100万円を超えた分は20.42%）</small></span></label>
         </fieldset>
         <fieldset class="iv-group" id="iv-bank">
           <legend>お振込先</legend>
@@ -737,7 +738,7 @@
         <label>備考 <small class="muted">（この請求書だけ）</small>
           <textarea id="iv-note" rows="2"></textarea>
         </label>
-        <p class="iv-hint">宛名と様／御中（クライアントごと）・自分の名前・住所・電話番号・メールアドレス・お振込先は次からも自動で入ります（同期もされます）。備考はこの請求書にだけ残ります。<br>
+        <p class="iv-hint">宛名と様／御中・お支払期限の決め方・請求のしかた（クライアントごと）と、自分の名前・住所・電話番号・メールアドレス・お振込先は次からも自動で入ります（同期もされます）。備考はこの請求書にだけ残ります。<br>
           「PDFで保存」を押すと PDF ファイルがこの端末に保存されます（PC では保存する場所を選べます）。ファイル名は請求タブの「請求書のファイル名の決まり」で変えられます。保存すると、<span id="iv-issue-hint"></span>「請求書 発行済」になります。</p>
       </form>
       <!-- 見積書（見積タブから開く。用紙・ページ分け・PDF は請求書と同じ仕組み） -->
@@ -781,14 +782,33 @@
             </div>
           </details>
         </fieldset>
-        <div class="field">
-          <label>消費税 <small>（この見積書だけ）</small></label>
-          <div class="segmented tax-seg" id="qt-tax">
-            <button type="button" data-tax="none">なし</button>
-            <button type="button" data-tax="add">10%を足す</button>
-            <button type="button" data-tax="in">込み（内税）</button>
+        <fieldset class="iv-group" id="qt-options">
+          <legend>金額の計算 <small>（変えるとこの1枚だけ）</small></legend>
+          <div class="field">
+            <label>インボイス調整費 <small>（消費税を足す前に引く）</small></label>
+            <div class="segmented tax-seg" id="qt-adjust">
+              <button type="button" data-adjust="none">なし</button>
+              <button type="button" data-adjust="pct">単価の％</button>
+              <button type="button" data-adjust="amount">金額</button>
+            </div>
           </div>
-        </div>
+          <label id="qt-adjust-pct-row" hidden>単価の何％を引くか
+            <input id="qt-adjust-pct" type="number" min="0" max="100" step="0.1" inputmode="decimal">
+          </label>
+          <label id="qt-adjust-yen-row" hidden>引く金額（円）
+            <input id="qt-adjust-yen" type="number" min="0" step="1" inputmode="numeric" placeholder="例：1000">
+          </label>
+          <div class="field">
+            <label>消費税</label>
+            <div class="segmented tax-seg" id="qt-tax">
+              <button type="button" data-tax="none">なし</button>
+              <button type="button" data-tax="add">10%を足す</button>
+              <button type="button" data-tax="in">込み（内税）</button>
+            </div>
+          </div>
+          <label class="iv-check"><input type="checkbox" id="qt-withhold">
+            <span>源泉徴収税額を引く<small>法人あて。税抜の10.21%（100万円を超えた分は20.42%）</small></span></label>
+        </fieldset>
         <label>備考
           <textarea id="qt-note" rows="2"></textarea>
         </label>

@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import calendar
 import math
 import re
 import unicodedata
@@ -92,10 +93,12 @@ def tax_lines(d: dict) -> list[tuple]:
     return [('合計金額', d['total']), (f'うち消費税（{t["rate"]}%）', t['amount'])]
 
 
-# ---------- 源泉徴収税額・インボイス調整費（0.66.0。js/billing.js と同じ計算） ----------
+# ---------- 消費税・インボイス調整費・源泉徴収税額（0.67.0 で計算の順番を変えた。js/billing.js と同じ計算） ----------
+# 小計 → インボイス調整費を引く → 消費税 → 合計 → 源泉徴収税額を引く。adjust が rate／yen の物は、0.66 で請求した分（前の計算のまま）
 
-ADJUST_MODES = ('none', 'rate', 'yen')
-ADJUST_RATE = 30
+ADJUST_MODES = ('none', 'pct', 'amount', 'rate', 'yen')
+ADJUST_PCT = 3
+OLD_ADJUST_RATE = 30
 
 
 def _whole(v, fallback: int, most: int) -> int:
@@ -105,20 +108,47 @@ def _whole(v, fallback: int, most: int) -> int:
         return fallback
 
 
+def _percent(v, fallback):
+    """% は小数第 1 位まで"""
+    try:
+        return min(100, max(0, math.floor(float(v) * 10 + 0.5) / 10))
+    except (TypeError, ValueError, OverflowError):
+        return fallback
+
+
 def cut_of(x: dict | None) -> dict:
-    """差し引く物の決め方だけを読む（設定・控え・請求の記録のどれからでも）"""
+    """差し引く物の決め方だけを読む（控え・請求の記録のどれからでも）"""
     x = x or {}
     return {'withhold': bool(x.get('withhold')), 'adjust': x.get('adjust') if x.get('adjust') in ADJUST_MODES else 'none',
-            'rate': _whole(x.get('rate'), ADJUST_RATE, 100), 'yen': _whole(x.get('yen'), 0, 10 ** 9)}
+            'pct': _percent(x.get('pct'), ADJUST_PCT), 'rate': _whole(x.get('rate'), OLD_ADJUST_RATE, 100), 'yen': _whole(x.get('yen'), 0, 10 ** 9)}
 
 
 def has_cut(cut: dict) -> bool:
     return cut['withhold'] or cut['adjust'] != 'none'
 
 
+def is_old_adjust(cut: dict) -> bool:
+    return cut['adjust'] in ('rate', 'yen')
+
+
+def _client_options(settings: dict, client: str) -> dict:
+    return ((settings or {}).get('billOptions') or {}).get(client) or {}
+
+
 def bill_options_of(settings: dict, client: str) -> dict:
-    o = ((settings or {}).get('billOptions') or {}).get(client) or {}
-    return {'group': o.get('group') is not False, **cut_of(o)}
+    """これから作る請求書の決め方。0.66 の「消費税の 30%」は「単価の 3%」に読み替える"""
+    o = _client_options(settings, client)
+    c = cut_of(o)
+    if o.get('pct') is None and o.get('rate') is not None:
+        c['pct'] = _percent(c['rate'] / 10, ADJUST_PCT)
+    c['adjust'] = {'rate': 'pct', 'yen': 'amount'}.get(c['adjust'], c['adjust'])
+    return {'group': o.get('group') is not False, **c}
+
+
+def client_tax_mode(settings: dict, client: str) -> str:
+    """クライアントごとの消費税。決めていなければ共通の設定"""
+    o = _client_options(settings, client)
+    return tax_mode_of(o if o.get('taxMode') else settings)
 
 
 def withholding_of(base) -> int:
@@ -127,36 +157,70 @@ def withholding_of(base) -> int:
 
 
 def bill_amounts(total, mode: str, cut: dict) -> dict:
-    """請求書 1 枚の額。total は差し引いた後（振り込まれる額）、cut.gross が引く前の合計"""
-    d = with_tax(total, mode)
+    """請求書 1 枚の額。total は差し引いた後（振り込まれる額）、cut.gross が源泉徴収を引く前の合計、cut.base が調整費を引く前の小計"""
     if not has_cut(cut):
-        return d
+        return with_tax(total, mode)
+    kept = {k: cut[k] for k in ('withhold', 'adjust', 'pct', 'rate', 'yen')}
+    if is_old_adjust(cut):
+        return _old_bill_amounts(total, mode, kept)
+    adjust = min(total, {'none': 0, 'pct': math.floor(total * math.floor(cut['pct'] * 10 + 0.5) / 1000), 'amount': cut['yen']}[cut['adjust']])
+    d = with_tax(total - adjust, mode)
+    withhold = withholding_of(d['tax']['subtotal'] if d.get('tax') else d['total']) if cut['withhold'] else 0
+    return {**d, 'total': d['total'] - withhold,
+            'cut': {**kept, 'base': total, 'gross': d['total'], 'adjustAmount': adjust, 'withholdAmount': withhold}}
+
+
+def _old_bill_amounts(total, mode: str, cut: dict) -> dict:
+    """0.66 で請求した分の計算（調整費を、消費税を足した後の合計から引く）"""
+    d = with_tax(total, mode)
     tax = d['tax']['amount'] if d.get('tax') else math.floor(total * TAX_RATE / (100 + TAX_RATE))
-    adjust = min(d['total'], {'none': 0, 'rate': math.floor(tax * cut['rate'] / 100), 'yen': cut['yen']}[cut['adjust']])
+    adjust = min(d['total'], math.floor(tax * cut['rate'] / 100) if cut['adjust'] == 'rate' else cut['yen'])
     withhold = withholding_of(d['tax']['subtotal'] if d.get('tax') else total) if cut['withhold'] else 0
     return {**d, 'total': d['total'] - adjust - withhold,
-            'cut': {**{k: cut[k] for k in ('withhold', 'adjust', 'rate', 'yen')}, 'gross': d['total'], 'adjustAmount': adjust, 'withholdAmount': withhold}}
+            'cut': {**cut, 'gross': d['total'], 'adjustAmount': adjust, 'withholdAmount': withhold}}
 
 
 NET_LABEL = '差引ご請求額'
 
 
 def total_lines(d: dict) -> list[tuple]:
-    """用紙と CSV の合計の行。差し引く物があれば、その下に引く額と差引後の額を足す"""
+    """用紙と CSV の合計の行（見出し, 金額）"""
     c = d.get('cut')
     if not c:
         return tax_lines(d)
     lines = tax_lines({**d, 'total': c['gross']})
-    if c['adjust'] != 'none':
+    if is_old_adjust(c):
         lines.append((f'インボイス調整費（消費税の{c["rate"]}%）' if c['adjust'] == 'rate' else 'インボイス調整費', -c['adjustAmount']))
+    elif c['adjust'] != 'none':
+        if (d.get('tax') or {}).get('mode') == 'add':
+            lines[0] = ('調整後の小計', d['tax']['subtotal'])
+        label = f'インボイス調整費（{c["pct"]:g}%）' if c['adjust'] == 'pct' else 'インボイス調整費'
+        lines = [('小計', c['base']), (label, -c['adjustAmount']), *lines]
     if c['withhold']:
         lines.append(('源泉徴収税額', -c['withholdAmount']))
-    return [*lines, (NET_LABEL, d['total'])]
+    return [*lines, (NET_LABEL, d['total'])] if c['withhold'] or is_old_adjust(c) else lines
+
+
+def final_label(d: dict) -> str:
+    """太字にする行（＝請求する額）の見出し"""
+    c = d.get('cut')
+    return NET_LABEL if c and (c['withhold'] or is_old_adjust(c)) else '合計金額'
+
+
+def due_date_of(settings: dict, client: str, base_month: str) -> str:
+    """お支払期限。決め方 due = { m: 何か月後, d: 日（0 は末日） }。決めていなければ翌月の末日"""
+    r = _client_options(settings, client).get('due') or {}
+    m, d = r.get('m'), r.get('d')
+    if not (isinstance(m, int) and 0 <= m <= 12 and isinstance(d, int) and 0 <= d <= 31):
+        m, d = 1, 0
+    n = int(base_month[:4]) * 12 + int(base_month[5:7]) - 1 + m
+    last = calendar.monthrange(n // 12, n % 12 + 1)[1]
+    return f'{n // 12:04d}-{n % 12 + 1:02d}-{min(d, last) if d else last:02d}'
 
 
 def bill_cut(b: dict, settings: dict) -> dict:
     """まだ請求していない分は今の設定、請求した分はその時の扱いのまま"""
-    return cut_of(((settings or {}).get('billOptions') or {}).get(b['client'])) if b['type'] == 'open' else cut_of(b.get('cut'))
+    return cut_of(bill_options_of(settings, b['client']) if b['type'] == 'open' else b.get('cut'))
 
 
 def bill_amount_of(b: dict, total, settings: dict) -> int:
@@ -194,7 +258,7 @@ def snapshot_tax_mode(snap: dict | None) -> str:
 
 def bill_tax_mode(b: dict, settings: dict) -> str:
     """まだ請求していない分は今の設定、請求した分はその時の扱いのまま"""
-    return tax_mode_of(settings) if b['type'] == 'open' else b.get('taxMode') or 'none'
+    return client_tax_mode(settings, b['client']) if b['type'] == 'open' else b.get('taxMode') or 'none'
 
 
 def bills_of(projects, invoices, month: str, client: str) -> list[dict]:
@@ -256,7 +320,7 @@ def apply_invoice(projects, inv: dict, settings: dict, patch: dict, slips: bool 
         r['taxMode'] = snapshot_tax_mode(r['snapshot'])
         r['billCut'] = snapshot_cut(r['snapshot'])
     elif not was_active:   # 請求した時の税の扱いを残す
-        r['taxMode'] = tax_mode_of(settings)
-        r['billCut'] = cut_of(((settings or {}).get('billOptions') or {}).get(client))
+        r['taxMode'] = client_tax_mode(settings, client)
+        r['billCut'] = cut_of(bill_options_of(settings, client))
     if slips and not was_active and not isinstance(r.get('projectIds'), list):
         r['projectIds'] = [p['id'] for p in ready_to_bill(opened, settings)]

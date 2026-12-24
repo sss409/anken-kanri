@@ -96,61 +96,111 @@ function taxLines(d) {
   return [['合計金額', d.total], [`うち消費税（${t.rate}%）`, t.amount]];
 }
 
-// ---------- 源泉徴収税額・インボイス調整費（0.66.0） ----------
-// クライアントごとの請求のしかた：settings.billOptions = { クライアント: { group, withhold, adjust, rate, yen } }
-//   group＝同じ単価の動画を 1 行にまとめる（決めていなければまとめる）、withhold＝源泉徴収税額を引く、
-//   adjust＝インボイス調整費（none／rate＝消費税の rate %／yen＝決まった額）
+// ---------- 請求のしかた：消費税・インボイス調整費・源泉徴収税額（0.67.0 で計算の順番を変えた） ----------
+// クライアントごとに覚える：settings.billOptions = { クライアント: { group, taxMode, withhold, adjust, pct, yen, due } }
+//   group＝同じ単価の動画を 1 行にまとめる（決めていなければまとめる）、taxMode＝消費税（無ければ共通の settings.taxMode）、
+//   adjust＝インボイス調整費（none／pct＝単価の pct %／amount＝決まった額）、withhold＝源泉徴収税額を引く、due＝お支払期限の決め方
+// 計算の順：小計 → インボイス調整費を引く → 消費税 → 合計 → 源泉徴収税額を引く。見積書も同じ
+// 0.66 は合計から「消費税の rate %」か「yen 円」を引いていた（adjust が rate／yen）。その時に請求した分は前の計算のまま出す
 // Claude 連携（anken_bills.py）も同じ計算。直したら両方そろえる
 
-const ADJUST_MODES = { none: 'なし', rate: '消費税の割合', yen: '金額' };
-const ADJUST_RATE = 30; // 免税事業者への支払いで、相手が控除できない消費税の割合（2026-10〜2028-09）
+const ADJUST_MODES = { none: 'なし', pct: '単価の%', amount: '金額', rate: '消費税の割合（0.66）', yen: '金額（0.66）' };
+const ADJUST_PCT = 3; // 消費税 10% のうち、相手が控除できない 30%（2026-10〜2028-09）＝税抜の単価の 3%
+const OLD_ADJUST_RATE = 30;
+const isOldAdjust = (cut) => cut.adjust === 'rate' || cut.adjust === 'yen';
 
 const wholeNumber = (v, fallback, max) => {
   const n = v == null || v === '' ? NaN : Number(v);
   return Number.isFinite(n) ? Math.min(max, Math.max(0, Math.floor(n))) : fallback;
 };
+// % は小数第 1 位まで
+const percentOf = (v, fallback) => {
+  const n = v == null || v === '' ? NaN : Number(v);
+  return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.floor(n * 10 + 0.5) / 10)) : fallback;
+};
 
-// 差し引く物の決め方だけを読む（設定・控え・請求の記録のどれからでも）
+// 差し引く物の決め方だけを読む（控え・請求の記録・見積書のどれからでも）
 const cutOf = (x) => ({
   withhold: !!x?.withhold,
   adjust: Object.hasOwn(ADJUST_MODES, x?.adjust ?? '') ? x.adjust : 'none',
-  rate: wholeNumber(x?.rate, ADJUST_RATE, 100),
+  pct: percentOf(x?.pct, ADJUST_PCT),
+  rate: wholeNumber(x?.rate, OLD_ADJUST_RATE, 100),
   yen: wholeNumber(x?.yen, 0, 1e9),
 });
 const hasCut = (cut) => cut.withhold || cut.adjust !== 'none';
+
+// これから作る請求書の、このクライアントの決め方。0.66 で決めた「消費税の 30%」は、同じくらいの額になる「単価の 3%」に読み替える
 const billOptionsOf = (settings, client) => {
   const o = settings?.billOptions?.[client];
-  return { group: o?.group !== false, ...cutOf(o) };
+  const cut = cutOf(o);
+  if (o?.pct == null && o?.rate != null) cut.pct = percentOf(cut.rate / 10, ADJUST_PCT);
+  cut.adjust = { rate: 'pct', yen: 'amount' }[cut.adjust] ?? cut.adjust;
+  return { group: o?.group !== false, ...cut };
 };
+const clientTaxMode = (settings, client) => taxModeOf(settings?.billOptions?.[client]?.taxMode ? settings.billOptions[client] : settings);
 
 // 報酬の源泉徴収税額：100 万円まで 10.21%、超えた分は 20.42%。1 円未満は切り捨て
 const withholdingOf = (base) => (base <= 1e6 ? Math.floor((base * 1021) / 10000) : Math.floor(((base - 1e6) * 2042) / 10000) + 102100);
 
-// 請求書 1 枚の額。total は差し引いた後（振り込まれる額）、cut.gross が引く前の合計
-// 源泉徴収は、消費税を分けて書いた時は税抜の額にかける。インボイス調整費は源泉徴収の対象の額を変えない
+// 請求書・見積書 1 枚の額。total は差し引いた後（振り込まれる額）、cut.gross が源泉徴収を引く前の合計、cut.base が調整費を引く前の小計
+// 源泉徴収は、調整費を引いた後の額（消費税を分けて書いた時は税抜）にかける
 function billAmounts(sum, mode, cut) {
+  if (!hasCut(cut)) return withTax(sum, mode);
+  if (isOldAdjust(cut)) return oldBillAmounts(sum, mode, cut);
+  const adjustAmount = Math.min(sum, { none: 0, pct: Math.floor((sum * Math.round(cut.pct * 10)) / 1000), amount: cut.yen }[cut.adjust]);
+  const d = withTax(sum - adjustAmount, mode);
+  const withholdAmount = cut.withhold ? withholdingOf(d.tax ? d.tax.subtotal : d.total) : 0;
+  return { ...d, total: d.total - withholdAmount, cut: { ...cut, base: sum, gross: d.total, adjustAmount, withholdAmount } };
+}
+
+// 0.66 で請求した分の計算（調整費を、消費税を足した後の合計から引く）
+function oldBillAmounts(sum, mode, cut) {
   const d = withTax(sum, mode);
-  if (!hasCut(cut)) return d;
   const tax = d.tax ? d.tax.amount : Math.floor((sum * TAX_RATE) / (100 + TAX_RATE));
-  const adjustAmount = Math.min(d.total, { none: 0, rate: Math.floor((tax * cut.rate) / 100), yen: cut.yen }[cut.adjust]);
+  const adjustAmount = Math.min(d.total, cut.adjust === 'rate' ? Math.floor((tax * cut.rate) / 100) : cut.yen);
   const withholdAmount = cut.withhold ? withholdingOf(d.tax ? d.tax.subtotal : sum) : 0;
   return { ...d, total: d.total - adjustAmount - withholdAmount, cut: { ...cut, gross: d.total, adjustAmount, withholdAmount } };
 }
 
-// 用紙と CSV の合計の行。差し引く物があれば、その下に引く額と差引後の額を足す
+// 用紙と CSV の合計の行（[見出し, 金額]）。netLabel は源泉徴収を引いた後の行の見出し
 const NET_LABEL = '差引ご請求額';
-function totalLines(d) {
+function totalLines(d, netLabel = NET_LABEL) {
   const c = d.cut;
   if (!c) return taxLines(d);
-  const lines = taxLines({ ...d, total: c.gross });
-  if (c.adjust !== 'none') lines.push([c.adjust === 'rate' ? `インボイス調整費（消費税の${c.rate}%）` : 'インボイス調整費', -c.adjustAmount]);
+  let lines = taxLines({ ...d, total: c.gross });
+  if (isOldAdjust(c)) lines.push([c.adjust === 'rate' ? `インボイス調整費（消費税の${c.rate}%）` : 'インボイス調整費', -c.adjustAmount]);
+  else if (c.adjust !== 'none') {
+    if (d.tax?.mode === 'add') lines[0] = ['調整後の小計', d.tax.subtotal];
+    lines = [['小計', c.base], [c.adjust === 'pct' ? `インボイス調整費（${c.pct}%）` : 'インボイス調整費', -c.adjustAmount], ...lines];
+  }
   if (c.withhold) lines.push(['源泉徴収税額', -c.withholdAmount]);
-  return [...lines, [NET_LABEL, d.total]];
+  return c.withhold || isOldAdjust(c) ? [...lines, [netLabel, d.total]] : lines;
 }
+// 太字にする行（＝請求する額）の見出し
+const finalLabel = (d, netLabel = NET_LABEL) => (d.cut && (d.cut.withhold || isOldAdjust(d.cut)) ? netLabel : '合計金額');
 
 // 請求書 1 枚の差し引き：まだ請求していない分は今の設定、請求した分はその時の扱いのまま
-const billCut = (b, settings) => (b.type === 'open' ? cutOf(settings?.billOptions?.[b.client]) : cutOf(b.cut));
+const billCut = (b, settings) => cutOf(b.type === 'open' ? billOptionsOf(settings, b.client) : b.cut);
 const billAmountOf = (b, sum, settings) => billAmounts(sum, billTaxMode(b, settings), billCut(b, settings)).total;
+
+// お支払期限の決め方 due = { m: 何か月後, d: 日（0 は末日） }。決めていなければ翌月の末日。baseMonth は請求月（案件別は作る日の月）
+function dueDateOf(settings, client, baseMonth) {
+  const r = settings?.billOptions?.[client]?.due;
+  const ok = Number.isInteger(r?.m) && r.m >= 0 && r.m <= 12 && Number.isInteger(r?.d) && r.d >= 0 && r.d <= 31;
+  const ym = shiftMonth(baseMonth, ok ? r.m : 1);
+  const last = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0).getDate();
+  return `${ym}-${String(ok && r.d ? Math.min(r.d, last) : last).padStart(2, '0')}`;
+}
+
+// 入れた期限から決め方を読む（請求月より前・1 年より後は覚えない）
+function dueRuleOf(baseMonth, due) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(due ?? '')) return null;
+  const m = monthNumber(due) - monthNumber(baseMonth);
+  if (m < 0 || m > 12) return null;
+  const last = new Date(Number(due.slice(0, 4)), Number(due.slice(5, 7)), 0).getDate();
+  const d = Number(due.slice(8, 10));
+  return { m, d: d === last ? 0 : d };
+}
 
 // ---------- 明細 ----------
 
@@ -199,7 +249,7 @@ function billItems(projects, groupMonth = null) {
 const snapshotTaxMode = (snap) => taxModeOf({ taxMode: snap?.data?.tax?.mode });
 
 // 請求書 1 枚の税の扱い：まだ請求していない分は今の設定、請求した分はその時の扱いのまま
-const billTaxMode = (b, settings) => (b.type === 'open' ? taxModeOf(settings) : b.taxMode ?? 'none');
+const billTaxMode = (b, settings) => (b.type === 'open' ? clientTaxMode(settings, b.client) : b.taxMode ?? 'none');
 
 // ---------- 請求書 1 枚ずつ ----------
 // 請求の記録（invoices）のキー：1 枚目は「YYYY-MM|クライアント」（今まで通り）、追加の請求書は「YYYY-MM|クライアント|2」…
@@ -300,9 +350,10 @@ function withInvoicePatch(r, patch, projects, settings) {
     return nr;
   }
   // 請求した時の税の扱いを残す（あとで設定を変えても、請求した額は変わらない）
-  const mode = patch.snapshot ? snapshotTaxMode(patch.snapshot) : isActiveInvoice(r) ? taxModeOf(r) : taxModeOf(settings);
+  const client = parseBillKey(r.key)?.client;
+  const mode = patch.snapshot ? snapshotTaxMode(patch.snapshot) : isActiveInvoice(r) ? taxModeOf(r) : clientTaxMode(settings, client);
   if (mode !== taxModeOf(r)) nr.taxMode = mode;
-  const cut = cutOf(patch.snapshot ? patch.snapshot.data?.cut : isActiveInvoice(r) ? r.billCut : settings?.billOptions?.[parseBillKey(r.key)?.client]);
+  const cut = cutOf(patch.snapshot ? patch.snapshot.data?.cut : isActiveInvoice(r) ? r.billCut : billOptionsOf(settings, client));
   if (hasCut(cut) || r.billCut) nr.billCut = hasCut(cut) ? cut : null;
   if (!Array.isArray(nr.projectIds)) nr.projectIds = readyToBill(projects, settings).map((p) => p.id);
   return nr;
