@@ -1,5 +1,5 @@
 // 案件の詳細の動画のプレビュー（0.68.0）
-//   PC … 提出した動画を、この PC の中だけで動くサーバー（tools/open-file/preview_server.pyw）から受け取って再生する。
+//   PC … いちばん新しい動画（自動編集の版・提出・書き出し。0.69.0）を、この PC の中だけで動くサーバー（tools/open-file/preview_server.pyw）から受け取って再生する。
 //        サーバーは「プレビューを出す」で受け口（anken-open:）が裏に起こす。動いていれば、詳細を開いた時にそのまま出す
 //   スマホ … PC の動画は見られないので、公開した YouTube があればそれを出す
 // 枠の形は、読み込む前は案件の種類（ショートは縦・ロングは横）、読み込んだ後は動画の本当の縦横に合わせる
@@ -7,24 +7,30 @@ const Preview = (() => {
   const SERVER = 'http://127.0.0.1:8097';
   const PLAYABLE = /\.(mp4|m4v|mov|webm)$/i;
   const START_TRIES = 20; // 起こしてから待つ回数（1 秒ごと）
-  const pick = { id: null, at: 0 };  // 見ている案件と、選んだ動画の番目
+  const pick = { id: null, key: '' };  // 見ている案件と、選んだ動画（空ならいちばん新しい物）
+  const found = { id: null, list: null }; // サーバーが探した、いまこの PC にある動画（新しい順）。まだなら null
   let token = '';
   let turn = 0; // 待っている間に別の動画・案件へ移ったら、古い返事を捨てる
 
   const box = () => document.querySelector('#project-detail-body .pv-box');
   const isTall = (p) => p.kind === 'short';
 
-  // 見られる動画（新しい提出が先、最後に公開した YouTube）
-  function sources(p) {
-    const files = canOpenLocal() ? [...deliveriesOf(p)].reverse().filter((d) => PLAYABLE.test(d.path)) : [];
+  // 同期で届いている提出の動画だけの一覧（サーバーに聞く前・聞けない時に使う）
+  const syncedFiles = (p) => [...deliveriesOf(p)].reverse();
+
+  // 見られる動画（この PC の動画を新しい順に、最後に公開した YouTube）
+  function sources(p, files = found.id === p.id && found.list ? found.list : syncedFiles(p)) {
     const yt = parsePublishUrl(p.published?.youtube?.url);
     return [
-      ...files.map((d) => ({ type: 'file', path: d.path, label: d.label || '提出', note: deliveryDate(d) })),
-      ...(yt ? [{ type: 'youtube', videoId: yt.id, label: '公開した YouTube', note: p.published.youtube.at ? shortDate(p.published.youtube.at) : '' }] : []),
+      ...(canOpenLocal() ? files : []).filter((d) => PLAYABLE.test(d.path)).map((d) => ({ type: 'file', key: d.path, path: d.path, label: d.label || '提出', note: deliveryDate(d) })),
+      ...(yt ? [{ type: 'youtube', key: yt.id, videoId: yt.id, label: '公開した YouTube', note: p.published.youtube.at ? shortDate(p.published.youtube.at) : '' }] : []),
     ];
   }
 
-  const current = (p) => sources(p)[pick.at] ?? sources(p)[0];
+  function current(p) {
+    const list = sources(p);
+    return list.find((s) => s.key === pick.key) ?? list[0];
+  }
 
   // フォルダ・動画を開くボタン（スマホでは開けないので出さない。パスのコピーは「提出した動画」の節にある）
   function openButtons(p, src) {
@@ -39,14 +45,13 @@ const Preview = (() => {
 
   // 中の作りだけを返す。動画の要素は mount が入れる。key が同じ間は、詳細を描き直しても枠ごと残す（fillDetail）
   function section(p) {
-    if (pick.id !== p.id) Object.assign(pick, { id: p.id, at: 0 });
-    const list = sources(p);
-    const buttons = openButtons(p, current(p));
-    if (!list.length && !buttons) return '';
-    const key = JSON.stringify([p.id, p.kind, isPrivate(), buttons, list]);
+    if (pick.id !== p.id) Object.assign(pick, { id: p.id, key: '' });
+    const list = sources(p, syncedFiles(p));
+    if (!list.length && !canOpenLocal()) return '';
+    const key = JSON.stringify([p.id, p.kind, isPrivate(), p.projectFile ?? '', list]);
     return `<section class="pd-sec pv-box" data-key="${esc(key)}"><h3>動画</h3>
       <div class="pv-layout${isTall(p) ? ' tall' : ''}">
-        ${list.length ? '<div class="pv-stage"></div>' : ''}
+        <div class="pv-stage"></div>
         <div class="pv-side"></div>
       </div></section>`;
   }
@@ -54,11 +59,12 @@ const Preview = (() => {
   function sideHtml(p) {
     const list = sources(p);
     const src = current(p);
-    const picks = list.map((s, i) => `<button type="button" class="small ${s === list[pick.at] ? 'active' : 'ghost'}" data-pv="pick" data-at="${i}" aria-pressed="${i === pick.at}">${esc(s.label)}${s.note ? ` <span class="pv-note">${s.note}</span>` : ''}</button>`);
-    const none = canOpenLocal() && !deliveriesOf(p).length ? '<p class="muted pv-text">提出した動画は、まだ見つかっていません。</p>' : '';
-    return `${picks.length > 1 ? `<div class="pv-picks" role="group" aria-label="見る動画">${picks.join('')}</div>` : ''}
+    const looked = found.id === p.id && found.list;
+    const picks = list.map((s, i) => `<button type="button" class="small ${s.key === src.key ? 'active' : 'ghost'}" data-pv="pick" data-key="${esc(s.key)}" aria-pressed="${s.key === src.key}">${esc(s.label)}${s.note ? ` <span class="pv-note">${s.note}</span>` : ''}${looked && i === 0 && s.type === 'file' ? ' <span class="pv-new">最新</span>' : ''}</button>`);
+    const none = looked && !looked.length ? '<p class="muted pv-text">この案件の動画は、まだありません。自動編集・書き出し・提出のどれかができると、ここに出ます。</p>' : '';
+    return `${picks.length ? `<div class="pv-picks" role="group" aria-label="見る動画">${picks.join('')}</div>` : ''}
       ${src?.type === 'file' ? `<div class="delivery-name">${esc(fileNameOf(src.path))}</div>` : none}
-      <div class="pv-btns">${openButtons(p, src)}</div>`;
+      <div class="pv-btns">${openButtons(p, src)}${looked ? '<button type="button" class="small ghost" data-pv="look">最新を探し直す</button>' : ''}</div>`;
   }
 
   function setShape(stage, w, h) {
@@ -77,21 +83,42 @@ const Preview = (() => {
     const el = box();
     if (!el || el.dataset.ready) return;
     el.dataset.ready = '1';
-    show(p);
+    run(p, { look: true });
   }
 
-  function show(p) {
-    turn += 1;
+  // 横のボタンと、枠の形を今の動画に合わせる。見る物が無いと分かった時は枠ごと隠す
+  function draw(p) {
     const el = box();
     el.querySelector('.pv-side').innerHTML = sideHtml(p);
     const stage = el.querySelector('.pv-stage');
-    if (!stage) return;
     release(stage);
     setShape(stage, ...(isTall(p) ? [9, 16] : [16, 9]));
+    stage.hidden = !current(p) && found.id === p.id && !!found.list;
+    return stage;
+  }
+
+  // 出す。ask … ボタンを押した時（サーバーを起こしてよい）、look … いちばん新しい動画を探し直す
+  async function run(p, { ask = false, look = false } = {}) {
+    turn += 1;
+    const mine = turn;
+    let stage = draw(p);
+    if (isPrivate()) { message('プライベート表示の間は出しません'); return; }
+    if (!canOpenLocal()) { playYoutube(stage, current(p)); return; }
+    if (!look && current(p)?.type === 'youtube') { playYoutube(stage, current(p)); return; }
+    stage.hidden = false;
+    const trouble = await connect(ask);
+    if (mine !== turn) return;
+    if (!trouble && look) {
+      const list = await askVideos(p);
+      if (mine !== turn) return;
+      if (list) Object.assign(found, { id: p.id, list });
+      stage = draw(p);
+    }
     const src = current(p);
-    if (isPrivate()) message('プライベート表示の間は出しません');
-    else if (src.type === 'youtube') playYoutube(stage, src);
-    else connect(src);
+    if (src?.type === 'youtube' && !(trouble && ask)) playYoutube(stage, src);
+    else if (trouble) message(...trouble);
+    else if (src) playFile(src, ask);
+    else message('動画を探せませんでした', 'もう一度');
   }
 
   // 読み込みを止めてから外す（外しただけでは、裏で読み続けることがある）
@@ -125,20 +152,27 @@ const Preview = (() => {
   const START = '▶ プレビューを出す';
   const DENIED = 'ブラウザが、この PC の中との通信を止めています。アドレス欄の左の印から「ローカル ネットワーク」を許可してください。';
 
-  // 動いていればそのまま出す。動いていなければ、押した時（ask）だけ起こす
-  async function connect(src, ask = false) {
+  // 動いていればそのままつなぐ。動いていなければ、押した時（ask）だけ起こす。だめなら、枠に出す言葉を返す
+  async function connect(ask) {
     const mine = turn;
+    const wait = ['この PC にある、いちばん新しい動画をここで再生します', START];
     const perm = await permission();
-    if (mine !== turn) return;
-    if (perm === 'denied') { message(DENIED, 'もう一度'); return; }
-    if (perm === 'prompt' && !ask) { message('この PC の動画を、ここで再生します', START); return; }
-    if (ask) message(perm === 'prompt' ? 'ブラウザが聞いてきたら、許可してください…' : '準備しています…');
-    const ok = await reach(ask, perm === 'prompt' ? 0 : 3000, mine);
-    if (mine !== turn) return;
-    if (ok) playFile(src, ask);
-    else if (!ask) message('この PC の動画を、ここで再生します', START);
-    else if (await permission() === 'denied') message(DENIED, 'もう一度');
-    else message('プレビューの準備ができませんでした。ブラウザに「anken-open を開きますか？」と出たら、開いてください。', 'もう一度');
+    if (mine !== turn) return wait;
+    if (perm === 'denied') return [DENIED, 'もう一度'];
+    if (perm === 'prompt' && !ask) return wait;
+    message(perm === 'prompt' ? 'ブラウザが聞いてきたら、許可してください…' : '準備しています…');
+    if (await reach(ask, perm === 'prompt' ? 0 : 3000, mine)) return null;
+    if (!ask) return wait;
+    if (await permission() === 'denied') return [DENIED, 'もう一度'];
+    return ['プレビューの準備ができませんでした。ブラウザに「anken-open を開きますか？」と出たら、開いてください。', 'もう一度'];
+  }
+
+  // いまこの PC にある動画を探してもらう。探せなければ null（同期で届いている提出の動画だけで続ける）
+  async function askVideos(p) {
+    try {
+      const res = await fetch(`${SERVER}/videos?${new URLSearchParams({ t: token, id: p.id })}`, { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+      return res.ok ? (await res.json()).videos : null;
+    } catch { return null; }
   }
 
   async function reach(ask, wait, mine) {
@@ -187,9 +221,10 @@ const Preview = (() => {
     const b = e.target.closest('[data-pv]');
     const p = b && byId(state.detailId);
     if (!p) return;
-    if (b.dataset.pv === 'pick') { pick.at = Number(b.dataset.at); show(p); return; }
-    turn += 1;
-    connect(current(p), true);
+    const pickOne = b.dataset.pv === 'pick';
+    if (pickOne) pick.key = b.dataset.key;
+    if (b.dataset.pv === 'look') pick.key = '';
+    run(p, { ask: true, look: !pickOne });
   }
 
   // 詳細を閉じた時・別の中身に替える時：再生と読み込みを止める

@@ -5,9 +5,11 @@
   - 127.0.0.1 だけで待つ（ほかの端末からは届かない）。Host も確かめる
   - 合言葉（起動ごとの乱数）は、案件管理アプリのページにだけ渡す。動画は合言葉が無いと渡さない
   - 渡すのは、ドライブから始まるパスの動画だけ。読むだけで、書き換えはしない
-しばらく使われなければ自分で終わる。
+/videos は、案件の最新の動画（自動編集の版・提出・書き出し）の一覧を返す。探すのは tools/claude-link/anken_videos.py。
+しばらく使われないか、このサーバーの元のファイルが新しくなったら、自分で終わる（次に使う時に新しい方が起きる）。
 """
 import json
+import re
 import secrets
 import socket
 import sys
@@ -17,10 +19,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-VERSION = '1.0.0'
+VERSION = '1.1.0'
 PORT = 8097
 IDLE_SECONDS = 6 * 3600
 CHUNK = 256 * 1024
+LINK_DIR = Path(__file__).resolve().parent.parent / 'claude-link'
+SOURCES = [Path(__file__).resolve(), *(LINK_DIR / n for n in ('anken.py', 'anken_bills.py', 'anken_videos.py'))]
+FRESH_SECONDS = 60  # 使っている間は、元のファイルが新しくなっても終わらない
+FIND_LOCK = threading.Lock()
 # 案件管理アプリのページ（公開しているページと、この PC の確認用）
 ORIGINS = {'https://sss409.github.io'} | {f'http://{h}:{p}' for h in ('localhost', '127.0.0.1') for p in (8770, 8771)}
 # .mov も中身はたいてい H.264 なので、ブラウザが再生を試せるよう mp4 として渡す
@@ -34,6 +40,19 @@ def check_video(path: str) -> str:
     if Path(path).suffix.lower() not in TYPES:
         return '動画ではない'
     return '' if Path(path).is_file() else '見つからない'
+
+
+def find_videos(pid: str) -> list[dict] | None:
+    """案件の動画を新しい順に。知らない案件なら None。読み込みは初めて聞かれた時だけ（再生だけなら要らない）"""
+    with FIND_LOCK:
+        if str(LINK_DIR) not in sys.path:
+            sys.path.insert(0, str(LINK_DIR))
+        import anken_videos
+        return anken_videos.latest_videos(pid)
+
+
+def source_stamp() -> list[int]:
+    return [p.stat().st_mtime_ns if p.is_file() else 0 for p in SOURCES]
 
 
 def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
@@ -68,8 +87,11 @@ class PreviewServer(ThreadingHTTPServer):
         """途中で閉じた接続などは黙って捨てる（pythonw には書き出す先が無い）"""
 
     def stop_when_idle(self, limit: float = IDLE_SECONDS, every: float = 60) -> None:
-        """使われない時間が続いたら終わる"""
-        while time.monotonic() - self.last_used < limit:
+        """使われない時間が続くか、元のファイルが新しくなったら終わる"""
+        stamp = source_stamp()
+        while (idle := time.monotonic() - self.last_used) < limit:
+            if idle > FRESH_SECONDS and source_stamp() != stamp:
+                break
             time.sleep(every)
         self.shutdown()
 
@@ -124,6 +146,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_status()
         elif url.path == '/video':
             self.send_video(parse_qs(url.query))
+        elif url.path == '/videos':
+            self.send_list(parse_qs(url.query))
         else:
             self.send_json(404, {'error': '無い場所'})
 
@@ -134,10 +158,33 @@ class Handler(BaseHTTPRequestHandler):
         self.server.last_used = time.monotonic()
         self.send_json(200, {'version': VERSION, 'token': self.server.token})
 
-    def send_video(self, query: dict) -> None:
-        token, path = (query.get(k, [''])[0] for k in ('t', 'path'))
-        if not secrets.compare_digest(token.encode(), self.server.token.encode()):
+    def check_token(self, query: dict) -> bool:
+        ok = secrets.compare_digest(query.get('t', [''])[0].encode(), self.server.token.encode())
+        if not ok:
             self.send_json(403, {'error': '合言葉が違う'})
+        return ok
+
+    def send_list(self, query: dict) -> None:
+        pid = query.get('id', [''])[0]
+        if not self.check_token(query):
+            return
+        if not re.fullmatch(r'[\w-]{1,64}', pid):
+            self.send_json(400, {'error': '案件の id ではない'})
+            return
+        self.server.last_used = time.monotonic()
+        try:
+            videos = find_videos(pid)
+        except Exception as e:  # 写しがまだ無い・ドライブが外れているなど。一覧だけ諦めて、再生は続ける
+            self.send_json(500, {'error': f'{type(e).__name__}: {e}'})
+            return
+        if videos is None:
+            self.send_json(404, {'error': '写しにまだ無い案件'})
+            return
+        self.send_json(200, {'videos': videos})
+
+    def send_video(self, query: dict) -> None:
+        path = query.get('path', [''])[0]
+        if not self.check_token(query):
             return
         why = check_video(path)
         if why:

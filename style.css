@@ -1476,6 +1476,8 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .pv-btns:empty { display: none; }
 .pv-picks button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 700; }
 .pv-note { font-weight: normal; opacity: .75; }
+.pv-new { padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--surface); font-size: 11px; }
+.pv-stage[hidden] { display: none; }
 .pv-text { margin: 0; font-size: 13px; }
 .pv-main { background: var(--accent); color: var(--surface); border: 1px solid var(--accent); font-weight: 700; }
 /* 縦の動画は横が空くので、広い画面ではボタンを横に置く */

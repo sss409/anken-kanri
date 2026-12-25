@@ -885,8 +885,8 @@ def autoedit_owner(folder: Path, ps: list[dict]) -> str:
     return hit[0] if len(hit) == 1 else ''
 
 
-def find_autoedit(ps: list[dict]) -> dict:
-    """{案件id: 自動編集ができた日}"""
+def autoedit_links(ps: list[dict]) -> dict:
+    """{作業フォルダ: 案件id}（どの案件か分かる物だけ。詳細のプレビュー anken_videos.py も使う）"""
     if not AUTOEDIT_WORK.is_dir():
         return {}
     folders = {d.name: d for d in AUTOEDIT_WORK.iterdir() if d.is_dir() and not d.name.startswith('_') and '控え' not in d.name}
@@ -896,10 +896,15 @@ def find_autoedit(ps: list[dict]) -> dict:
         text, fm = read_fm(job)
         for n in AUTOEDIT_JOB_RE.findall(text) if fm.get('anken_id') else []:
             said.setdefault(n, set()).add(fm['anken_id'])
+    links = {d: owner[n] or (next(iter(said[n])) if len(said.get(n, ())) == 1 else '') for n, d in folders.items()}
+    return {d: pid for d, pid in links.items() if pid}
+
+
+def find_autoedit(ps: list[dict]) -> dict:
+    """{案件id: 自動編集ができた日}"""
     found: dict[str, str] = {}
-    for n, d in folders.items():
-        pid = owner[n] or (next(iter(said[n])) if len(said.get(n, ())) == 1 else '')
-        day = autoedit_day(d) if pid else ''
+    for d, pid in autoedit_links(ps).items():
+        day = autoedit_day(d)
         if day:
             found[pid] = min(day, found.get(pid, day))
     return found
