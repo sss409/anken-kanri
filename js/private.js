@@ -137,6 +137,7 @@ function applyPrivate(on) {
     privateState.observer?.disconnect();
     privateRestore();
   }
+  if (state.detailId) renderDetail(); // 開いている詳細の動画を、消す・出す
   const btn = $('btn-private');
   if (btn) {
     btn.classList.toggle('on', on);

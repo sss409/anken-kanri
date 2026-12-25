@@ -60,6 +60,17 @@ class StartServer(unittest.TestCase):
         self.assertNotEqual(code, 0)
         popen.assert_not_called()
 
+    def test_preview_server(self):
+        code, popen = self.run_url('anken-open:preview-server')
+        self.assertEqual(code, 0)
+        exe, script = popen.call_args.args[0]
+        self.assertEqual((Path(exe).name, script), ('pythonw.exe', str(op.PREVIEW_FILE)))
+        self.assertTrue(op.PREVIEW_FILE.is_file())
+
+    def test_folder_is_allowed(self):
+        self.assertEqual(op.check(str(self.dir)), '')
+        self.assertNotEqual(op.check(str(self.dir / '無い')), '')
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -6,6 +6,7 @@ Windows に anken-open: を登録すると（install.ps1）、ブラウザでリ
 
 「配信」タブの「起動する」だけは別で、anken-open:archive-server を受けると、この PC の配信サーバーを起こす。
 起こす物は archive-server.txt（この PC だけ・git に入れない）に書いた 1 つに決まっていて、リンクからは変えられない。
+anken-open:preview-server は、案件の詳細のプレビュー用のサーバー（同じフォルダの preview_server.pyw）を起こす。
 """
 import os
 import subprocess
@@ -27,6 +28,9 @@ FRONT_SECONDS = 120
 # 「配信」タブの「起動する」で起こす .vbs のパスを 1 行で書いておく
 SERVER_WORD = 'archive-server'
 SERVER_FILE = Path(__file__).with_name('archive-server.txt')
+# 案件の詳細の「プレビューを出す」で起こす物
+PREVIEW_WORD = 'preview-server'
+PREVIEW_FILE = Path(__file__).with_name('preview_server.pyw')
 
 
 def log(msg: str) -> None:
@@ -72,12 +76,22 @@ def start_server() -> int:
     return 0
 
 
+def start_preview() -> int:
+    """プレビュー用のサーバーを裏で起こす（もう動いていれば、後から起きた方が自分で終わる）"""
+    pythonw = Path(sys.executable).with_name('pythonw.exe')
+    subprocess.Popen([str(pythonw), str(PREVIEW_FILE)], creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    log('プレビュー用のサーバーを起こした')
+    return 0
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         return 1
     path = path_from_url(sys.argv[1])
     if path == SERVER_WORD:
         return start_server()
+    if path == PREVIEW_WORD:
+        return start_preview()
     why = check(path)
     if why:
         log(f'断った: {path}（{why}）')

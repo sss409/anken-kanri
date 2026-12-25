@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.67.2';
+const APP_VERSION = '0.68.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1400,6 +1400,7 @@ function detailHtml(p) {
       <div class="delivery-name" title="${esc(d.path)}">${esc(d.name || d.path)}</div>
       <div class="delivery-path muted">${esc(folderOf(d.path))}</div>
       <div class="delivery-btns">
+        ${canOpenLocal() ? `<button type="button" class="ghost small" data-open-file="${esc(folderOf(d.path))}">フォルダを開く</button>` : ''}
         <button type="button" class="ghost small" data-copy-path="${esc(d.path)}">パスをコピー</button>
         <button type="button" class="ghost small" data-copy-path="${esc(folderOf(d.path))}" data-copy-what="フォルダのパス">フォルダのパスをコピー</button>
       </div>
@@ -1429,6 +1430,7 @@ function detailHtml(p) {
         <div class="pd-amount"><small>請求額</small><b>${yen(amountOf(p))}</b><small>${priceFormula(p)}${extrasOf(p).length ? ` ＋ 追加 ${yen(extrasAmountOf(p))}` : ''}</small></div>
       </div>
       ${path ? `<div class="pd-file"><button type="button" class="pfile-btn pd-open" data-open-file="${esc(path)}">${canOpenLocal() ? '▶ 開く' : 'パスをコピー'}</button><span class="pd-file-name" title="${esc(path)}">${esc(fileNameOf(path))}<small class="muted">${esc(folderOf(path))}</small></span></div>` : ''}
+      ${Preview.section(p)}
       <div class="pd-cols"><div class="pd-col">
       ${sec('進行メモ', autoEditTag(p) + (p.progress ? text(p.progress) + (p.changedBy && p.changedBy !== 'アプリ' ? `<div class="muted pd-by">${esc(p.changedBy)}が更新</div>` : '') : ''))}
       <section class="pd-sec"><h3>日付・お金</h3><dl class="pd-grid">
@@ -1476,7 +1478,8 @@ function renderDetail() {
   const scroll = same ? document.querySelector('.publish-videos')?.scrollTop : 0;
   const h = detailHtml(p);
   $('project-detail-head').innerHTML = h.head;
-  $('project-detail-body').innerHTML = h.body;
+  fillDetail($('project-detail-body'), h.body);
+  Preview.mount(p);
   $('project-detail-foot').innerHTML = h.foot;
   for (const [id, value] of typed) $(id).value = value;
   if (focus) $(focus)?.focus();
@@ -2925,7 +2928,12 @@ function bindGlobal() {
   $('data-info-close').addEventListener('click', () => $('data-info').close());
   $('request-view-close').addEventListener('click', () => $('request-view').close());
   $('project-detail-close').addEventListener('click', () => $('project-detail').close());
-  $('project-detail').addEventListener('close', () => { state.detailId = null; });
+  $('project-detail').addEventListener('close', () => {
+    if ($('project-detail').open) return; // 閉じてすぐ別の案件を開くと、閉じた合図が後から届く
+    state.detailId = null;
+    Preview.stop();
+  });
+  $('project-detail').addEventListener('click', Preview.onClick);
   // 詳細からアイコンを設定：リンクを入れたら保存して取り直す
   $('project-detail').addEventListener('change', async (e) => {
     const input = e.target.closest('[data-detail-link-key]');

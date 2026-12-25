@@ -1460,6 +1460,31 @@ body.quote-mode .iv-form:not(.qt-form), body.quote-mode .iv-viewinfo { display: 
 .pd-foot-right { display: flex; gap: 6px; margin-left: auto; }
 .pd-edit { background: var(--accent); color: var(--surface); border: 1px solid var(--accent); font-weight: 700; }
 
+/* 詳細の動画のプレビュー（0.68.0）。枠は動画の縦横（--pv-w・--pv-h）のまま、画面の高さに収まる大きさにする */
+.pv-layout { display: flex; flex-direction: column; gap: 12px; }
+.pv-stage {
+  --pv-w: 16; --pv-h: 9; --pv-max: min(68dvh, 720px);
+  width: min(100%, calc(var(--pv-max) * var(--pv-w) / var(--pv-h))); aspect-ratio: var(--pv-w) / var(--pv-h);
+  margin: 0 auto; flex: none; overflow: hidden; border-radius: 10px; background: #000; color: #fff;
+}
+.pv-stage :is(video, iframe) { display: block; width: 100%; height: 100%; border: 0; object-fit: contain; }
+.pv-message { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 16px; text-align: center; font-size: 13px; line-height: 1.6; }
+.pv-message p { margin: 0; }
+.pv-start { padding: 10px 18px; font-size: 14px; font-weight: 700; border-radius: 999px; background: #fff; color: #111; border: 1px solid #fff; }
+.pv-side { min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.pv-picks, .pv-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.pv-btns:empty { display: none; }
+.pv-picks button.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+.pv-note { font-weight: normal; opacity: .75; }
+.pv-text { margin: 0; font-size: 13px; }
+.pv-main { background: var(--accent); color: var(--surface); border: 1px solid var(--accent); font-weight: 700; }
+/* 縦の動画は横が空くので、広い画面ではボタンを横に置く */
+@media (min-width: 700px) {
+  .pv-layout.tall { flex-direction: row; gap: 20px; }
+  .pv-layout.tall .pv-stage { margin: 0; max-width: 60%; }
+  .pv-layout.tall .pv-side { flex: 1; }
+}
+
 /* ---------- 広い画面で左右まで使う（0.48.0）。同じ種類の物は横に並べず、上から下へ 1 列で読めるようにする（0.51.0）。
    「まん中」の幅（data-width="narrow"）では使わない。:where() は詳細度 0 なので、上書きの順番は変わらない ---------- */
 @media (min-width: 1100px) {

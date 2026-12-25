@@ -110,6 +110,12 @@
     doc.querySelector(`[data-tab-size-pref="${beforeSize}"]`).click();
     (0, eval)(await (await fetch('tools/private_check.js', { cache: 'reload' })).text());
     report.直す.push(...await window.privateCheck(doc));
+    (0, eval)(await (await fetch('tools/preview_check.js', { cache: 'reload' })).text());
+    for (const width of MIN_WIDTHS) {
+      f.style.width = `${width}px`;
+      await settle(f.contentWindow);
+      report.直す.push(...await window.previewCheck(doc));
+    }
     (0, eval)(await (await fetch('tools/paper_check.js', { cache: 'reload' })).text());
     report.直す.push(...window.paperCheck(doc));
     f.remove();
