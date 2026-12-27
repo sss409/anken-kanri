@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.69.0';
+const APP_VERSION = '0.70.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -2252,7 +2252,7 @@ function renderMonthCalendar() {
     const bars = placed.map(({ p, lane, col, span, contL, contR }) => {
       const overdue = p.status === 'active' && p.dueDate < today;
       const cls = ['cal-bar', p.status === 'done' ? 'done' : '', overdue ? 'overdue' : '', contL ? 'cont-l' : '', contR ? 'cont-r' : ''].join(' ');
-      return `<button class="${cls}" data-edit="${p.id}" title="${esc(calTip(p))}"
+      return `<button class="${cls}" data-open-detail="${p.id}" title="${esc(calTip(p))}"
         style="grid-row:${lane + 2};grid-column:${col} / span ${span};${clientStyle(p.client)}">
         <span class="kind-mark ${p.kind}">${p.kind === 'short' ? 'S' : 'L'}</span>
         <span class="bar-text">${esc(p.client)}${p.title ? ` ${esc(p.title)}` : ''}</span>
@@ -2272,7 +2272,7 @@ function renderMonthCalendar() {
   $('cal-agenda').innerHTML = inMonth.length
     ? `<h3 class="section-title">${monthLabel(state.calMonth)}の案件（納期順）</h3>` + inMonth.map((p) => {
       const overdue = p.status === 'active' && p.dueDate < today;
-      return `<button class="agenda-item ${p.status === 'done' ? 'done' : ''} ${overdue ? 'overdue' : ''}" data-edit="${p.id}" style="${clientStyle(p.client)}">
+      return `<button class="agenda-item ${p.status === 'done' ? 'done' : ''} ${overdue ? 'overdue' : ''}" data-open-detail="${p.id}" style="${clientStyle(p.client)}">
         ${dueHtml(p)}
         <span class="kind-mark ${p.kind}">${p.kind === 'short' ? 'S' : 'L'}</span>
         <span class="agenda-main"><span class="client-chip">${esc(p.client)}</span> ${esc(p.title)}<small>${shortDate(p.startDate)} 着手</small>${p.status === 'active' ? stageTag(p) : ''}${editorTag(p)}</span>

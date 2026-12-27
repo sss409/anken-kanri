@@ -81,7 +81,7 @@ function tlRow(p, range) {
   const cls = `tl-row ${done ? 'done' : dueBadge(p).cls}`;
   const from = diffDays(range.start, p.startDate);
   const to = Math.max(from, diffDays(range.start, p.dueDate)) + 1;
-  return `<button class="${cls}" data-edit="${p.id}" data-from="${from}" data-to="${to}" title="${esc(calTip(p))}" style="${clientStyle(p.client)}">
+  return `<button class="${cls}" data-open-detail="${p.id}" data-from="${from}" data-to="${to}" title="${esc(calTip(p))}" style="${clientStyle(p.client)}">
     ${dueHtml(p, 'tl-due')}
     <span class="tl-name"><span class="kind-mark ${p.kind}">${p.kind === 'short' ? 'S' : 'L'}</span><span class="client-chip">${esc(p.client)}</span><span class="tl-title">${esc(p.title || '（案件名なし）')}</span><span class="tl-off left">◂ ${shortDate(p.dueDate)}</span></span>
     <span class="tl-track">${tlBar(p, range)}</span>
@@ -185,7 +185,7 @@ function bindTimelineDrag(box) {
     box.classList.remove('dragging');
     setTimeout(() => { moved = false; }, 0);
   });
-  // 動かした後に離しても、編集は開かない
+  // 動かした後に離しても、詳細は開かない
   box.addEventListener('click', (e) => { if (moved) { e.preventDefault(); e.stopPropagation(); } }, true);
 }
 
