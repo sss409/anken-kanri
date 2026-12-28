@@ -1,7 +1,7 @@
 // util.js・db.js・config.js・sync.js を先に読み込んでおくこと（index.html をダブルクリックで開けるよう、モジュールにしていない）
 
 // 配布時のバージョン。上げたら CHANGELOG.md も更新する
-const APP_VERSION = '0.70.0';
+const APP_VERSION = '0.71.0';
 
 const $ = (id) => document.getElementById(id);
 
@@ -1430,6 +1430,7 @@ function detailHtml(p) {
         <div class="pd-amount"><small>請求額</small><b>${yen(amountOf(p))}</b><small>${priceFormula(p)}${extrasOf(p).length ? ` ＋ 追加 ${yen(extrasAmountOf(p))}` : ''}</small></div>
       </div>
       ${path ? `<div class="pd-file"><button type="button" class="pfile-btn pd-open" data-open-file="${esc(path)}">${canOpenLocal() ? '▶ 開く' : 'パスをコピー'}</button><span class="pd-file-name" title="${esc(path)}">${esc(fileNameOf(path))}<small class="muted">${esc(folderOf(path))}</small></span></div>` : ''}
+      ${SendClaude.section(p)}
       ${Preview.section(p)}
       <div class="pd-cols"><div class="pd-col">
       ${sec('進行メモ', autoEditTag(p) + (p.progress ? text(p.progress) + (p.changedBy && p.changedBy !== 'アプリ' ? `<div class="muted pd-by">${esc(p.changedBy)}が更新</div>` : '') : ''))}
