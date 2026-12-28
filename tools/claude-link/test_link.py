@@ -590,6 +590,17 @@ def main():
     check('動画を片付けても自動編集済みのまま', proj(x['id']).get('autoEditAt') == day)
     app({x['id']: {'status': was}})
 
+    # 進行.md の anken_id が頭の 8 文字だけでも、作業フォルダが案件に結び付く
+    (tmp / 'autoedit' / 'sample-2').mkdir()
+    short_job = tmp / 'company' / 'clients' / '見本' / '短いid' / '進行.md'
+    short_job.parent.mkdir(parents=True)
+    short_job.write_text(f'---\nanken_id: "{x["id"][:8]}"\n---\nauto-edit/work/sample-2\n', encoding='utf-8')
+    code = f'import anken; print({{d.name: v for d, v in anken.autoedit_links([{{"id": {x["id"]!r}}}]).items()}}.get("sample-2"))'
+    r = subprocess.run([sys.executable, '-c', code], cwd=HERE, env=env, capture_output=True, text=True, encoding='utf-8',
+                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    check('進行.md の短い id でも作業フォルダが結び付く', r.stdout.strip() == x['id'], r.stdout + r.stderr)
+    short_job.unlink()
+
     # 動画の一覧（settings.clientVideos、0.43.0）
     def videos(data, *opt):
         pf.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')

@@ -894,8 +894,11 @@ def autoedit_links(ps: list[dict]) -> dict:
     said: dict[str, set] = {}
     for job in job_files():
         text, fm = read_fm(job)
-        for n in AUTOEDIT_JOB_RE.findall(text) if fm.get('anken_id') else []:
-            said.setdefault(n, set()).add(fm['anken_id'])
+        short = fm.get('anken_id') or ''
+        ids = [p['id'] for p in ps if p['id'].startswith(short)] if len(short) >= 8 else []  # 頭の 8 文字だけの id もある
+        pid = ids[0] if len(ids) == 1 else short
+        for n in AUTOEDIT_JOB_RE.findall(text) if pid else []:
+            said.setdefault(n, set()).add(pid)
     links = {d: owner[n] or (next(iter(said[n])) if len(said.get(n, ())) == 1 else '') for n, d in folders.items()}
     return {d: pid for d, pid in links.items() if pid}
 
